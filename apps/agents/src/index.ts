@@ -8,21 +8,36 @@ import type {
   PulseSeverity,
   RwaAsset,
   RwaCategory,
-  RwaMarketOverview,
-  RwaPulseItem,
 } from '@ravee/shared';
 import { env } from './env.js';
-import { fetchCoinMarketChart } from './coingecko.js';
-import { createPredictionOrder, fetchRelatedPredictions } from './predictions.js';
+import { fetchCoinMarketChart, getChartCacheStats } from './coingecko.js';
+import {
+  createPredictionOrder,
+  fetchRelatedPredictions,
+  getPredictionsCacheStats,
+} from './predictions.js';
 import { createJupiterSwapOrder, executeJupiterSwap } from './jupiter-swap.js';
-import { fetchRelatedNews } from './asset-news.js';
-import { computeAssetTechnicals } from './technicals.js';
-import { supabase } from './supabase.js';
+import { fetchRelatedNews, getAssetNewsCacheStats } from './asset-news.js';
+import { computeAssetTechnicals, getTechnicalsCacheStats } from './technicals.js';
+import {
+  getAssetPeersFromSnapshot,
+  getAssetsSnapshot,
+  getPulseItemsFast,
+  getStoreStats,
+  queryAssetsFromSnapshot,
+  resolveAssetFast,
+  resolveAssetFromSnapshot,
+} from './store.js';
+import { mapWithConcurrency } from './cache.js';
 import { syncRwaAssets, type SyncResult } from './sync.js';
 import { runWatchdog, type WatchdogRunResult } from './agents/watchdog.js';
 import { runNewsTriage, type NewsTriageResult } from './agents/news-triage.js';
 import { runMarketBrief, type BriefRunResult } from './agents/market-brief.js';
-import { createCopilotStream, generateCopilotReply } from './copilot.js';
+import {
+  createCopilotStream,
+  generateCopilotReply,
+  getCopilotCacheStats,
+} from './copilot.js';
 import { getLlmModel, isLlmConfigured } from './llm.js';
 
 const app = new Hono();
@@ -101,8 +116,15 @@ app.get('/health', (c) => {
     llm_configured: isLlmConfigured(),
     llm_models: {
       copilot: getLlmModel('copilot'),
-      copilot_fallback: getLlmModel('copilot_fallback'),
       brief: getLlmModel('brief'),
+    },
+    caches: {
+      store: getStoreStats(),
+      charts: getChartCacheStats(),
+      technicals: getTechnicalsCacheStats(),
+      news: getAssetNewsCacheStats(),
+      predictions: getPredictionsCacheStats(),
+      copilot: getCopilotCacheStats(),
     },
     sync_interval_ms: env.SYNC_INTERVAL_MS,
     brief_interval_ms: env.BRIEF_INTERVAL_MS,
@@ -116,85 +138,13 @@ app.get('/health', (c) => {
 });
 
 app.get('/api/overview', async (c) => {
-  const { data, error } = await supabase
-    .from('ravee_assets')
-    .select(
-      'category, market_cap, volume_24h, dex_liquidity_usd, price_change_24h, last_synced_at'
-    );
-
-  if (error) {
-    return c.json({ error: error.message }, 500);
+  try {
+    const snap = await getAssetsSnapshot();
+    c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    return c.json(snap.overview);
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
   }
-
-  const rows = (data ?? []) as Array<{
-    category: RwaCategory;
-    market_cap: number | null;
-    volume_24h: number | null;
-    dex_liquidity_usd: number | null;
-    price_change_24h: number | null;
-    last_synced_at: string;
-  }>;
-
-  const byCategory: RwaMarketOverview['by_category'] = {
-    stocks: { count: 0, market_cap: 0, volume_24h: 0, avg_change_24h: 0 },
-    etfs: { count: 0, market_cap: 0, volume_24h: 0, avg_change_24h: 0 },
-    treasuries: { count: 0, market_cap: 0, volume_24h: 0, avg_change_24h: 0 },
-    commodities: { count: 0, market_cap: 0, volume_24h: 0, avg_change_24h: 0 },
-  };
-
-  const changeSums: Record<RwaCategory, { sum: number; n: number }> = {
-    stocks: { sum: 0, n: 0 },
-    etfs: { sum: 0, n: 0 },
-    treasuries: { sum: 0, n: 0 },
-    commodities: { sum: 0, n: 0 },
-  };
-
-  let totalMarketCap = 0;
-  let totalVolume24h = 0;
-  let totalDexLiquidity = 0;
-  let latestSyncedAt: string | null = null;
-
-  for (const row of rows) {
-    const mc = row.market_cap ?? 0;
-    const vol = row.volume_24h ?? 0;
-    const liq = row.dex_liquidity_usd ?? 0;
-
-    totalMarketCap += mc;
-    totalVolume24h += vol;
-    totalDexLiquidity += liq;
-
-    if (!latestSyncedAt || row.last_synced_at > latestSyncedAt) {
-      latestSyncedAt = row.last_synced_at;
-    }
-
-    const bucket = byCategory[row.category];
-    if (bucket) {
-      bucket.count += 1;
-      bucket.market_cap += mc;
-      bucket.volume_24h += vol;
-
-      if (typeof row.price_change_24h === 'number' && Number.isFinite(row.price_change_24h)) {
-        changeSums[row.category].sum += row.price_change_24h;
-        changeSums[row.category].n += 1;
-      }
-    }
-  }
-
-  for (const cat of Object.keys(byCategory) as RwaCategory[]) {
-    const { sum, n } = changeSums[cat];
-    byCategory[cat].avg_change_24h = n > 0 ? Number((sum / n).toFixed(4)) : 0;
-  }
-
-  const overview: RwaMarketOverview = {
-    total_assets: rows.length,
-    total_market_cap: totalMarketCap,
-    total_volume_24h: totalVolume24h,
-    total_dex_liquidity: totalDexLiquidity,
-    by_category: byCategory,
-    last_synced_at: latestSyncedAt,
-  };
-
-  return c.json(overview);
 });
 
 app.get('/api/assets', async (c) => {
@@ -207,10 +157,6 @@ app.get('/api/assets', async (c) => {
     ? Math.min(Math.max(Math.trunc(limitRaw), 1), 500)
     : 250;
 
-  const sortCol = SORT_COLUMNS.has(sortParam) ? sortParam : 'market_cap';
-
-  let query = supabase.from('ravee_assets').select('*');
-
   if (categoryParam && categoryParam !== 'all') {
     if (!VALID_CATEGORIES.has(categoryParam as RwaCategory)) {
       return c.json(
@@ -220,83 +166,28 @@ app.get('/api/assets', async (c) => {
         400
       );
     }
-    query = query.eq('category', categoryParam);
   }
 
-  if (searchParam) {
-    // Strip characters that could break PostgREST `.or(...)` filter syntax
-    const safe = searchParam.replace(/[(),.%*]/g, '').trim();
-    if (safe.length > 0) {
-      query = query.or(
-        `symbol.ilike.%${safe}%,name.ilike.%${safe}%,issuer.ilike.%${safe}%,underlying_ticker.ilike.%${safe}%,solana_mint.ilike.%${safe}%`
-      );
-    }
+  const sortCol = (SORT_COLUMNS.has(sortParam) ? sortParam : 'market_cap') as keyof RwaAsset;
+
+  try {
+    const snap = await getAssetsSnapshot();
+    const assets = queryAssetsFromSnapshot(snap, {
+      category: (categoryParam as RwaCategory | 'all' | undefined) ?? 'all',
+      search: searchParam || undefined,
+      sortCol,
+      ascending: orderParam === 'asc',
+      limit,
+    });
+    c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    return c.json({
+      assets,
+      total: assets.length,
+    });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
   }
-
-  query = query
-    .order(sortCol, { ascending: orderParam === 'asc', nullsFirst: false })
-    .limit(limit);
-
-  const { data, error } = await query;
-
-  if (error) {
-    return c.json({ error: error.message }, 500);
-  }
-
-  const assets = (data ?? []) as RwaAsset[];
-  return c.json({
-    assets,
-    total: assets.length,
-  });
 });
-
-function rankProvider(a: RwaAsset): number {
-  const hasPrice = a.price_usd !== null && a.price_usd > 0 ? 1 : 0;
-  return hasPrice * 1e15 + (a.dex_liquidity_usd ?? 0) * 100 + (a.market_cap ?? 0);
-}
-
-async function resolveAssetByParam(id: string): Promise<RwaAsset | null> {
-  const { data: byId } = await supabase
-    .from('ravee_assets')
-    .select('*')
-    .eq('coingecko_id', id)
-    .maybeSingle();
-  if (byId) return byId as RwaAsset;
-
-  const { data: byMint } = await supabase
-    .from('ravee_assets')
-    .select('*')
-    .eq('solana_mint', id)
-    .maybeSingle();
-  if (byMint) return byMint as RwaAsset;
-
-  // Canonical ticker lookup (e.g. /asset/tsla, /asset/nvda, /asset/xau)
-  const upper = id.toUpperCase();
-  const { data: byTicker } = await supabase
-    .from('ravee_assets')
-    .select('*')
-    .ilike('underlying_ticker', upper)
-    .limit(20);
-
-  if (byTicker && byTicker.length > 0) {
-    const sorted = (byTicker as RwaAsset[]).sort((a, b) => rankProvider(b) - rankProvider(a));
-    return sorted[0];
-  }
-
-  // Fallback by symbol (e.g. /asset/usdy, /asset/ousg)
-  const { data: bySymbol } = await supabase
-    .from('ravee_assets')
-    .select('*')
-    .ilike('symbol', upper)
-    .limit(10);
-
-  if (bySymbol && bySymbol.length > 0) {
-    const sorted = (bySymbol as RwaAsset[]).sort((a, b) => rankProvider(b) - rankProvider(a));
-    return sorted[0];
-  }
-
-  return null;
-}
 
 app.get('/api/assets/:id', async (c) => {
   const id = c.req.param('id').trim();
@@ -304,40 +195,22 @@ app.get('/api/assets/:id', async (c) => {
     return c.json({ error: 'Asset ID is required' }, 400);
   }
 
-  const typedAsset = await resolveAssetByParam(id);
-  if (!typedAsset) {
-    return c.json({ error: `Asset "${id}" not found` }, 404);
-  }
-
-  let peers: RwaAsset[] = [];
-
-  if (
-    typedAsset.underlying_ticker &&
-    typedAsset.underlying_ticker.toUpperCase() !== 'UST' &&
-    typedAsset.category !== 'treasuries'
-  ) {
-    const { data: peerRows, error: peerError } = await supabase
-      .from('ravee_assets')
-      .select('*')
-      .eq('underlying_ticker', typedAsset.underlying_ticker)
-      .neq('coingecko_id', typedAsset.coingecko_id)
-      .order('dex_liquidity_usd', { ascending: false, nullsFirst: false });
-
-    if (!peerError && peerRows) {
-      const anchorPrice = typedAsset.price_usd;
-      peers = (peerRows as RwaAsset[]).filter((p) => {
-        if (!anchorPrice || anchorPrice <= 0 || !p.price_usd || p.price_usd <= 0) {
-          return true;
-        }
-        return Math.abs(p.price_usd - anchorPrice) / anchorPrice <= 0.15;
-      });
+  try {
+    const snap = await getAssetsSnapshot();
+    const typedAsset = resolveAssetFromSnapshot(snap, id);
+    if (!typedAsset) {
+      return c.json({ error: `Asset "${id}" not found` }, 404);
     }
-  }
 
-  return c.json({
-    asset: typedAsset,
-    peers,
-  });
+    const peers = getAssetPeersFromSnapshot(snap, typedAsset);
+    c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    return c.json({
+      asset: typedAsset,
+      peers,
+    });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+  }
 });
 
 app.get('/api/assets/:id/predictions', async (c) => {
@@ -346,12 +219,13 @@ app.get('/api/assets/:id/predictions', async (c) => {
     return c.json({ error: 'Asset ID is required' }, 400);
   }
 
-  const asset = await resolveAssetByParam(id);
+  const asset = await resolveAssetFast(id);
   if (!asset) {
     return c.json({ predictions: [] });
   }
 
   const predictions = await fetchRelatedPredictions(asset);
+  c.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
   return c.json({ predictions });
 });
 
@@ -450,12 +324,13 @@ app.get('/api/assets/:id/news', async (c) => {
     return c.json({ error: 'Asset ID is required' }, 400);
   }
 
-  const asset = await resolveAssetByParam(id);
+  const asset = await resolveAssetFast(id);
   if (!asset) {
     return c.json({ news: [] });
   }
 
   const news = await fetchRelatedNews(asset);
+  c.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
   return c.json({ news });
 });
 
@@ -465,13 +340,14 @@ app.get('/api/assets/:id/technicals', async (c) => {
     return c.json({ error: 'Asset ID is required' }, 400);
   }
 
-  const asset = await resolveAssetByParam(id);
+  const asset = await resolveAssetFast(id);
   if (!asset) {
     return c.json({ error: `Asset "${id}" not found` }, 404);
   }
 
   try {
     const technicals = await computeAssetTechnicals(asset.coingecko_id);
+    c.header('Cache-Control', 'public, max-age=600, stale-while-revalidate=3600');
     return c.json(technicals);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -498,6 +374,8 @@ app.get('/api/assets/:id/chart', async (c) => {
 
   try {
     const chart = await fetchCoinMarketChart(id, days);
+    const maxAge = days === '1' || days === '7' ? 120 : 600;
+    c.header('Cache-Control', `public, max-age=${maxAge}, stale-while-revalidate=3600`);
     return c.json(chart);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -534,33 +412,29 @@ app.get('/api/pulse', async (c) => {
     ? Math.min(Math.max(Math.trunc(limitRaw), 1), 150)
     : 50;
 
-  let query = supabase
-    .from('ravee_pulse_items')
-    .select('*')
-    .order('created_at', { ascending: false })
-    .limit(limit);
-
-  if (kindParam && kindParam !== 'all') {
-    if (!VALID_PULSE_KINDS.has(kindParam as PulseKind)) {
-      return c.json({ error: `Invalid pulse kind "${kindParam}"` }, 400);
-    }
-    query = query.eq('kind', kindParam);
+  if (kindParam && kindParam !== 'all' && !VALID_PULSE_KINDS.has(kindParam as PulseKind)) {
+    return c.json({ error: `Invalid pulse kind "${kindParam}"` }, 400);
   }
 
-  if (severityParam && severityParam !== 'all') {
-    if (!VALID_PULSE_SEVERITIES.has(severityParam as PulseSeverity)) {
-      return c.json({ error: `Invalid severity "${severityParam}"` }, 400);
-    }
-    query = query.eq('severity', severityParam);
+  if (
+    severityParam &&
+    severityParam !== 'all' &&
+    !VALID_PULSE_SEVERITIES.has(severityParam as PulseSeverity)
+  ) {
+    return c.json({ error: `Invalid severity "${severityParam}"` }, 400);
   }
 
-  const { data, error } = await query;
-  if (error) {
-    return c.json({ error: error.message }, 500);
+  try {
+    const items = await getPulseItemsFast({
+      kind: (kindParam as PulseKind | 'all' | undefined) ?? 'all',
+      severity: (severityParam as PulseSeverity | 'all' | undefined) ?? 'all',
+      limit,
+    });
+    c.header('Cache-Control', 'public, max-age=30, stale-while-revalidate=180');
+    return c.json({ items, total: items.length });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
   }
-
-  const items = (data ?? []) as RwaPulseItem[];
-  return c.json({ items, total: items.length });
 });
 
 app.post('/api/pulse/watchdog', async (c) => {
@@ -660,6 +534,50 @@ app.post('/api/copilot/stream', async (c) => {
   }
 });
 
+const FEATURED_PREWARM_TICKERS = ['NVDA', 'SPY', 'TSLA', 'XAU', 'USDY', 'AAPL', 'QQQ'];
+let prewarmInFlight = false;
+
+/**
+ * Pre-warms charts (7d), technicals (365d), news, and predictions for the
+ * top featured assets so the first visitor sees instant responses even after
+ * long idle periods.
+ */
+async function prewarmFeaturedAssets() {
+  if (prewarmInFlight) return;
+  prewarmInFlight = true;
+  const started = Date.now();
+  try {
+    const snap = await getAssetsSnapshot();
+    const targets: RwaAsset[] = [];
+    const seenIds = new Set<string>();
+
+    for (const ticker of FEATURED_PREWARM_TICKERS) {
+      const asset = resolveAssetFromSnapshot(snap, ticker);
+      if (asset && !seenIds.has(asset.coingecko_id)) {
+        seenIds.add(asset.coingecko_id);
+        targets.push(asset);
+      }
+    }
+
+    await mapWithConcurrency(targets, 2, async (asset) => {
+      await Promise.allSettled([
+        fetchCoinMarketChart(asset.coingecko_id, '7'),
+        computeAssetTechnicals(asset.coingecko_id),
+        fetchRelatedNews(asset),
+        fetchRelatedPredictions(asset),
+      ]);
+    });
+
+    console.log(
+      `[prewarm] Warmed ${targets.length} featured assets in ${Date.now() - started}ms`
+    );
+  } catch (err) {
+    console.warn('[prewarm] Failed:', err instanceof Error ? err.message : err);
+  } finally {
+    prewarmInFlight = false;
+  }
+}
+
 async function runScheduledSync() {
   try {
     const result = await syncRwaAssets(false);
@@ -670,6 +588,7 @@ async function runScheduledSync() {
     } catch (wErr) {
       console.error('[scheduler] Watchdog failed:', wErr instanceof Error ? wErr.message : wErr);
     }
+    void prewarmFeaturedAssets();
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     lastSyncError = message;
@@ -704,6 +623,13 @@ const server = serve(
     );
   }
 );
+
+// Warm in-memory Supabase store immediately on boot so requests are fast before first sync finishes
+void Promise.allSettled([getAssetsSnapshot(), getPulseItemsFast({ limit: 80 })]).then(() => {
+  if (!env.SYNC_ON_STARTUP) {
+    void prewarmFeaturedAssets();
+  }
+});
 
 if (env.SYNC_ON_STARTUP) {
   void runScheduledSync();

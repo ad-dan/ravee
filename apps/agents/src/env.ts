@@ -27,12 +27,12 @@ const envSchema = z.object({
   SYNC_INTERVAL_MS: z.coerce.number().int().min(30_000).default(300_000),
   BRIEF_INTERVAL_MS: z.coerce.number().int().min(300_000).default(43_200_000), // 12 hours
   NEWS_INTERVAL_MS: z.coerce.number().int().min(300_000).default(2_700_000), // 45 minutes
-  CHART_CACHE_TTL_MS: z.coerce.number().int().min(5_000).default(60_000),
+  CHART_CACHE_TTL_MS: z.coerce.number().int().min(5_000).default(300_000), // 5 minutes
   COINS_LIST_CACHE_TTL_MS: z.coerce
     .number()
     .int()
     .min(60_000)
-    .default(3_600_000),
+    .default(43_200_000), // 12 hours
   SYNC_ON_STARTUP: z
     .string()
     .optional()

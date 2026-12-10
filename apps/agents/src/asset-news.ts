@@ -4,9 +4,17 @@ import {
   type RwaAssetNewsItem,
 } from '@ravee/shared';
 import { decodeHtmlEntities } from './news-sources.js';
+import { SwrCache } from './cache.js';
 
-const CACHE_TTL_MS = 5 * 60_000;
-const cache = new Map<string, { expiresAt: number; items: RwaAssetNewsItem[] }>();
+const cache = new SwrCache<RwaAssetNewsItem[]>({
+  freshTtlMs: 15 * 60_000,
+  staleTtlMs: 12 * 60 * 60_000,
+  maxEntries: 300,
+});
+
+export function getAssetNewsCacheStats() {
+  return cache.stats();
+}
 
 function extractTag(block: string, tag: string): string {
   const m = block.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`, 'i'));
@@ -85,55 +93,55 @@ async function fetchRssItems(
 }
 
 export async function fetchRelatedNews(asset: RwaAsset): Promise<RwaAssetNewsItem[]> {
-  const cacheKey = asset.coingecko_id;
-  const now = Date.now();
-  const cached = cache.get(cacheKey);
-  if (cached && cached.expiresAt > now) {
-    return cached.items;
-  }
-
   const clean = getCleanAssetDisplay(asset);
-  let items: RwaAssetNewsItem[] = [];
+  // Share news cache across multi-issuer tokens of the same underlying & across treasuries
+  const cacheKey =
+    asset.category === 'treasuries'
+      ? 'cat:treasuries'
+      : `sym:${(asset.underlying_ticker ?? clean.displaySymbol ?? asset.coingecko_id).toUpperCase()}`;
 
-  // 1. Yahoo Finance Ticker RSS for stocks & ETFs (exact ticker match)
-  if (
-    (asset.category === 'stocks' || asset.category === 'etfs') &&
-    /^[A-Z]{1,5}$/.test(clean.displaySymbol)
-  ) {
-    items = await fetchRssItems(
-      `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(clean.displaySymbol)}&region=US&lang=en-US`,
-      'Yahoo Finance',
-      4
-    );
-  }
+  return cache.getOrFetch(cacheKey, async () => {
+    let items: RwaAssetNewsItem[] = [];
 
-  // 2. Google News RSS fallback (also primary for Gold & US Treasuries)
-  if (items.length < 2) {
-    let query = `${clean.displayName} stock`;
-    if (asset.category === 'treasuries') {
-      query = 'US Treasury yields Federal Reserve';
-    } else if (asset.category === 'commodities') {
-      query = `${clean.displayName} price market`;
-    } else if (asset.category === 'etfs') {
-      query = `${clean.displayName} ETF market`;
+    // 1. Yahoo Finance Ticker RSS for stocks & ETFs (exact ticker match)
+    if (
+      (asset.category === 'stocks' || asset.category === 'etfs') &&
+      /^[A-Z]{1,5}$/.test(clean.displaySymbol)
+    ) {
+      items = await fetchRssItems(
+        `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(clean.displaySymbol)}&region=US&lang=en-US`,
+        'Yahoo Finance',
+        4
+      );
     }
 
-    const googleItems = await fetchRssItems(
-      `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-US&gl=US&ceid=US:en`,
-      'Google News',
-      4
-    );
+    // 2. Google News RSS fallback (also primary for Gold & US Treasuries)
+    if (items.length < 2) {
+      let query = `${clean.displayName} stock`;
+      if (asset.category === 'treasuries') {
+        query = 'US Treasury yields Federal Reserve';
+      } else if (asset.category === 'commodities') {
+        query = `${clean.displayName} price market`;
+      } else if (asset.category === 'etfs') {
+        query = `${clean.displayName} ETF market`;
+      }
 
-    const seen = new Set(items.map((i) => i.title.toLowerCase()));
-    for (const g of googleItems) {
-      if (items.length >= 4) break;
-      if (!seen.has(g.title.toLowerCase())) {
-        seen.add(g.title.toLowerCase());
-        items.push(g);
+      const googleItems = await fetchRssItems(
+        `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-US&gl=US&ceid=US:en`,
+        'Google News',
+        4
+      );
+
+      const seen = new Set(items.map((i) => i.title.toLowerCase()));
+      for (const g of googleItems) {
+        if (items.length >= 4) break;
+        if (!seen.has(g.title.toLowerCase())) {
+          seen.add(g.title.toLowerCase());
+          items.push(g);
+        }
       }
     }
-  }
 
-  cache.set(cacheKey, { expiresAt: now + CACHE_TTL_MS, items });
-  return items;
+    return items;
+  });
 }

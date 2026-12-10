@@ -10,107 +10,72 @@ import {
   type RwaAsset,
   type RwaPulseItem,
 } from '@ravee/shared';
+import { SwrCache } from './cache.js';
 import { getLlmClient, getLlmModel, isLlmConfigured } from './llm.js';
+import {
+  getAssetsSnapshot,
+  getPulseItemsFast,
+  resolveAssetFromSnapshot,
+} from './store.js';
 import { supabase } from './supabase.js';
 
 export interface PreparedCopilotContext {
   intent: CopilotIntent;
   systemPrompt: string;
+  liveDataBlock: string;
   citations: CopilotCitation[];
   model: string;
   messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  cacheKey: string | null;
 }
 
+interface CachedCopilotReply {
+  reply: string;
+  intent: CopilotIntent;
+  model: string;
+  citations: CopilotCitation[];
+  generated_at: string;
+}
+
+interface CopilotStreamChunk {
+  choices: Array<{ delta?: { content?: string | null } }>;
+}
+
+const copilotReplyCache = new SwrCache<CachedCopilotReply>({
+  freshTtlMs: 5 * 60_000, // aligned with sync cycle
+  staleTtlMs: 15 * 60_000,
+  maxEntries: 120,
+});
+
+export function getCopilotCacheStats() {
+  return copilotReplyCache.stats();
+}
+
+/**
+ * Static system prompt — kept 100% invariant across turns/users so LLM
+ * providers can cache the system prompt prefix.
+ */
+const STATIC_SYSTEM_PROMPT = [
+  'You are Ravee Copilot, a crisp, calm Solana Real-World Asset (RWA) desk analyst.',
+  'Answer in plain English with concise bullets and exact numbers grounded STRICTLY in the LIVE DATA block attached to the latest user message.',
+  'Rules:',
+  '- NEVER invent prices, yields, liquidity, or token symbols not present in LIVE DATA.',
+  '- When comparing Solana issuers of the same underlying (e.g. NVDAX vs NVDAON, PAXG vs XAUT0), cite ISSUER_SCORES (score/100, preferred vs thin_liquidity) and DEX liquidity.',
+  '- Keep responses tight (80-160 words unless asked for a deep dive). No hype, no emojis, no "As an AI..." disclaimers.',
+  '- If an asset or figure is not in LIVE DATA, say so directly.',
+].join('\n');
+
 const STOPWORDS = new Set([
-  'on',
-  'in',
-  'at',
-  'to',
-  'of',
-  'is',
-  'it',
-  'by',
-  'or',
-  'as',
-  'be',
-  'do',
-  'my',
-  'we',
-  'us',
-  'me',
-  'so',
-  'up',
-  'if',
-  'no',
-  'an',
-  'the',
-  'and',
-  'for',
-  'with',
-  'what',
-  'which',
-  'how',
-  'best',
-  'compare',
-  'about',
-  'solana',
-  'rwa',
-  'rwas',
-  'token',
-  'tokens',
-  'tokenized',
-  'asset',
-  'assets',
-  'stock',
-  'stocks',
-  'etf',
-  'etfs',
-  'price',
-  'prices',
-  'liquidity',
-  'market',
-  'markets',
-  'today',
-  'now',
-  'right',
-  'should',
-  'buy',
-  'sell',
-  'trade',
-  'this',
-  'that',
-  'are',
-  'from',
-  'into',
-  'your',
-  'their',
-  'has',
-  'have',
-  'does',
-  'can',
-  'keep',
-  'bullets',
-  'bullet',
-  'give',
-  'show',
-  'tell',
-  'check',
-  'please',
-  'issuer',
-  'issuers',
-  'provider',
-  'providers',
-  'spread',
-  'spreads',
-  'versus',
-  'vs',
-  'good',
-  'top',
-  'most',
-  'more',
-  'than',
-  'any',
-  'all',
+  'on', 'in', 'at', 'to', 'of', 'is', 'it', 'by', 'or', 'as', 'be', 'do', 'my',
+  'we', 'us', 'me', 'so', 'up', 'if', 'no', 'an', 'the', 'and', 'for', 'with',
+  'what', 'which', 'how', 'best', 'compare', 'about', 'solana', 'rwa', 'rwas',
+  'token', 'tokens', 'tokenized', 'asset', 'assets', 'stock', 'stocks', 'etf',
+  'etfs', 'price', 'prices', 'liquidity', 'market', 'markets', 'today', 'now',
+  'right', 'should', 'buy', 'sell', 'trade', 'this', 'that', 'are', 'from',
+  'into', 'your', 'their', 'has', 'have', 'does', 'can', 'keep', 'bullets',
+  'bullet', 'give', 'show', 'tell', 'check', 'please', 'issuer', 'issuers',
+  'provider', 'providers', 'spread', 'spreads', 'versus', 'vs', 'good', 'top',
+  'most', 'more', 'than', 'any', 'all',
 ]);
 
 export function classifyCopilotIntent(
@@ -141,24 +106,40 @@ export function classifyCopilotIntent(
   return 'general';
 }
 
-function fmtCompactAsset(a: RwaAsset) {
+function fmtUsd(v: number | null | undefined): string {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v === 0) return '-';
+  if (v >= 1_000_000_000) return `$${(v / 1_000_000_000).toFixed(2)}B`;
+  if (v >= 1_000_000) return `$${(v / 1_000_000).toFixed(2)}M`;
+  if (v >= 1_000) return `$${(v / 1_000).toFixed(1)}K`;
+  return `$${v.toFixed(0)}`;
+}
+
+function fmtPrice(v: number | null | undefined): string {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return '-';
+  if (v >= 100) return `$${v.toFixed(2)}`;
+  if (v >= 1) return `$${v.toFixed(3)}`;
+  return `$${v.toFixed(4)}`;
+}
+
+function fmtPct(v: number | null | undefined): string {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return '-';
+  return `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`;
+}
+
+function fmtAssetRow(a: RwaAsset): string {
   const clean = getCleanAssetDisplay(a);
-  return {
-    id: a.coingecko_id,
-    symbol: a.symbol.toUpperCase(),
-    name: clean.displayName,
-    underlying: a.underlying_ticker,
-    category: a.category,
-    issuer: a.issuer,
-    price_usd: a.price_usd,
-    chg_24h_pct: a.price_change_24h !== null ? Number(a.price_change_24h.toFixed(2)) : null,
-    chg_7d_pct: a.price_change_7d !== null ? Number(a.price_change_7d.toFixed(2)) : null,
-    mcap_usd: a.market_cap,
-    vol_24h_usd: a.volume_24h,
-    dex_liq_usd: a.dex_liquidity_usd,
-    dex_vol_24h_usd: a.dex_volume_24h,
-    top_dex: a.top_dex_name,
-  };
+  return [
+    a.symbol.toUpperCase(),
+    clean.displayName,
+    a.category,
+    a.issuer,
+    fmtPrice(a.price_usd),
+    fmtPct(a.price_change_24h),
+    fmtPct(a.price_change_7d),
+    fmtUsd(a.dex_liquidity_usd),
+    fmtUsd(a.volume_24h),
+    a.top_dex_name ?? '-',
+  ].join('|');
 }
 
 function toCitation(a: RwaAsset): CopilotCitation {
@@ -174,15 +155,37 @@ function toCitation(a: RwaAsset): CopilotCitation {
   };
 }
 
+function buildSingleTurnCacheKey(
+  trimmedMessages: Array<{ role: 'user' | 'assistant'; content: string }>,
+  hasPortfolio: boolean,
+  activeAssetId?: string,
+  pulseItemId?: string
+): string | null {
+  // Only cache first-turn, non-personalized prompts (ideal for demo/starter clicks)
+  if (trimmedMessages.length !== 1 || trimmedMessages[0].role !== 'user' || hasPortfolio) {
+    return null;
+  }
+  const normalizedPrompt = trimmedMessages[0].content
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+  return [
+    normalizedPrompt,
+    (activeAssetId ?? '').toLowerCase(),
+    pulseItemId ?? '',
+  ].join('::');
+}
+
 export async function prepareCopilotContext(
   req: CopilotRequest
 ): Promise<PreparedCopilotContext> {
+  // Trim history to last 6 turns with tighter per-turn caps to save input tokens
   const trimmedMessages = req.messages
     .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim().length > 0)
-    .slice(-8)
+    .slice(-6)
     .map((m) => ({
       role: m.role,
-      content: m.content.trim().slice(0, 1500),
+      content: m.content.trim().slice(0, m.role === 'assistant' ? 700 : 1000),
     }));
 
   const latestUserText =
@@ -191,23 +194,16 @@ export async function prepareCopilotContext(
   const hasPortfolio = Array.isArray(req.portfolio) && req.portfolio.length > 0;
   const intent = classifyCopilotIntent(latestUserText, hasPortfolio);
 
-  const [{ data: assetRows, error: assetErr }, { data: pulseRows }] = await Promise.all([
-    supabase.from('ravee_assets').select('*'),
-    supabase
-      .from('ravee_pulse_items')
-      .select('id, kind, severity, title, summary, related_asset_ids, metrics, created_at')
-      .order('created_at', { ascending: false })
-      .limit(6),
+  const [snap, recentPulse] = await Promise.all([
+    getAssetsSnapshot(),
+    getPulseItemsFast({ limit: 6 }),
   ]);
 
-  if (assetErr) throw new Error(`Copilot failed loading assets: ${assetErr.message}`);
-
-  const assets = (assetRows ?? []) as RwaAsset[];
-  const recentPulse = (pulseRows ?? []) as RwaPulseItem[];
-  const assetById = new Map(assets.map((a) => [a.coingecko_id, a]));
+  const assets = snap.assets;
+  const assetById = snap.byId;
   const groups = groupAssetsByUnderlying(assets);
 
-  // Also load specific pulse item if user clicked "Ask Copilot" from a Pulse card
+  // Load specific pulse item if user clicked "Ask Copilot" from a Pulse card
   let focusedPulse: RwaPulseItem | null = null;
   if (req.pulseItemId) {
     focusedPulse = recentPulse.find((p) => p.id === req.pulseItemId) ?? null;
@@ -223,7 +219,7 @@ export async function prepareCopilotContext(
 
   // Deterministic retrieval of relevant assets
   const selected = new Map<string, RwaAsset>();
-  const addAssetAndPeers = (asset: RwaAsset | undefined) => {
+  const addAssetAndPeers = (asset: RwaAsset | null | undefined) => {
     if (!asset) return;
     selected.set(asset.coingecko_id, asset);
     const group = groups.find((g) =>
@@ -236,9 +232,9 @@ export async function prepareCopilotContext(
     }
   };
 
-  // 1. Active asset on screen + its Solana peers
+  // 1. Active asset on screen + its Solana peers (supports coingecko_id, mint, ticker, or symbol)
   if (req.activeAssetId) {
-    addAssetAndPeers(assetById.get(req.activeAssetId));
+    addAssetAndPeers(resolveAssetFromSnapshot(snap, req.activeAssetId));
   }
 
   // 2. Assets referenced by focused pulse item
@@ -248,8 +244,8 @@ export async function prepareCopilotContext(
     }
   }
 
-  // 3. Portfolio holdings if user asked about portfolio
-  if (hasPortfolio && req.portfolio) {
+  // 3. Portfolio holdings only when intent is portfolio_check
+  if (intent === 'portfolio_check' && hasPortfolio && req.portfolio) {
     for (const h of req.portfolio.slice(0, 8)) {
       const found = assetById.get(h.coingecko_id);
       if (found) selected.set(found.coingecko_id, found);
@@ -263,14 +259,12 @@ export async function prepareCopilotContext(
     .split(/\s+/)
     .filter((t) => t.length >= 2 && !STOPWORDS.has(t));
 
-  // Category shortcuts
   const wantedCategories = new Set<string>();
   if (/\b(gold|xau|commodity|commodities|silver)\b/.test(qLower)) wantedCategories.add('commodities');
   if (/\b(treasur|yield|bond|t-bill|tbill|usdy|buidl|ousg)\b/.test(qLower)) wantedCategories.add('treasuries');
   if (/\b(etf|etfs|s&p|spy|qqq|nasdaq|index)\b/.test(qLower)) wantedCategories.add('etfs');
   if (/\b(stock|stocks|equit|share)\b/.test(qLower)) wantedCategories.add('stocks');
 
-  // Score groups by match specificity + DEX liquidity so exact ticker/name matches win
   const scoredMatches: Array<{ group: (typeof groups)[number]; rank: number }> = [];
   for (const group of groups) {
     const clean = getCleanAssetDisplay(group.primary);
@@ -309,155 +303,204 @@ export async function prepareCopilotContext(
     return b.group.totalLiquidityUsd - a.group.totalLiquidityUsd;
   });
 
-  for (const { group } of scoredMatches.slice(0, 6)) {
+  for (const { group } of scoredMatches.slice(0, 4)) {
     for (const p of group.providers) {
       selected.set(p.coingecko_id, p);
     }
   }
 
-  // Category fill if user asked about a category
-  if (wantedCategories.size > 0 && selected.size < 10) {
+  // Category fill if user explicitly asked about a category
+  if (wantedCategories.size > 0 && selected.size < 6) {
     const catSorted = assets
       .filter((a) => wantedCategories.has(a.category))
       .sort((a, b) => (b.dex_liquidity_usd ?? 0) - (a.dex_liquidity_usd ?? 0));
-    for (const a of catSorted.slice(0, 6)) {
+    for (const a of catSorted.slice(0, 5)) {
       selected.set(a.coingecko_id, a);
     }
   }
 
-  // Fallback fill with top liquid assets if nothing matched
-  if (selected.size < 6) {
+  // Only pad with top-liquid assets if nothing matched or user asked for a market recap
+  if (selected.size === 0 || (intent === 'market_recap' && selected.size < 6)) {
     const topLiquid = [...assets]
       .sort((a, b) => (b.dex_liquidity_usd ?? 0) - (a.dex_liquidity_usd ?? 0))
-      .slice(0, 8);
+      .slice(0, 6);
     for (const a of topLiquid) {
       selected.set(a.coingecko_id, a);
     }
   }
 
-  const matchedAssets = Array.from(selected.values()).slice(0, 12);
-
-  // Compute execution scores for any multi-issuer groups among matched assets
+  const matchedAssets = Array.from(selected.values()).slice(0, 8);
   const matchedIds = new Set(matchedAssets.map((a) => a.coingecko_id));
+
+  // Build compact pipe-delimited live data block (~55-70% fewer tokens than JSON)
+  const lines: string[] = [
+    `INTENT: ${intent}`,
+    `OVERVIEW: ${snap.overview.total_assets} Solana RWAs | MCap ${fmtUsd(snap.overview.total_market_cap)} | 24h Vol ${fmtUsd(snap.overview.total_volume_24h)} | DEX Liq ${fmtUsd(snap.overview.total_dex_liquidity)}`,
+    'ASSETS (SYM|NAME|CAT|ISSUER|PRICE|24H|7D|DEX_LIQ|VOL24H|DEX):',
+    ...matchedAssets.map(fmtAssetRow),
+  ];
+
+  // Execution scores for multi-issuer groups among matched assets
   const executionRankings = groups
     .filter((g) => g.providers.length > 1 && g.providers.some((p) => matchedIds.has(p.coingecko_id)))
-    .slice(0, 4)
+    .slice(0, 3)
     .map((g) => ({
       underlying: g.primary.underlying_ticker,
       spread: assessGroupSpread(g),
       scores: scoreGroupExecution(g.providers),
     }));
 
-  // Top spreads across the entire market when intent is spread_scan or market_recap
-  const topSpreads =
-    intent === 'spread_scan' || intent === 'market_recap'
-      ? groups
-          .map((g) => assessGroupSpread(g))
-          .filter((s): s is NonNullable<typeof s> => s !== null && s.spread_pct >= 0.25)
-          .sort((a, b) => {
-            if (a.actionable !== b.actionable) return a.actionable ? -1 : 1;
-            return b.spread_pct - a.spread_pct;
-          })
-          .slice(0, 5)
-          .map((s) => ({
-            underlying: s.underlying_ticker,
-            cheaper: `${s.cheaper.symbol.toUpperCase()} ($${s.cheaper.price_usd?.toFixed(2)}, liq $${Math.round(s.cheaper.dex_liquidity_usd ?? 0)})`,
-            pricier: `${s.pricier.symbol.toUpperCase()} ($${s.pricier.price_usd?.toFixed(2)}, liq $${Math.round(s.pricier.dex_liquidity_usd ?? 0)})`,
-            spread_pct: s.spread_pct,
-            verdict: s.verdict,
-          }))
-      : [];
-
-  // Compact market overview
-  let totalMcap = 0;
-  let totalVol = 0;
-  let totalLiq = 0;
-  for (const a of assets) {
-    totalMcap += a.market_cap ?? 0;
-    totalVol += a.volume_24h ?? 0;
-    totalLiq += a.dex_liquidity_usd ?? 0;
-  }
-
-  const contextPayload: Record<string, unknown> = {
-    intent,
-    market_overview: {
-      tracked_solana_rwas: assets.length,
-      total_market_cap_usd: Math.round(totalMcap),
-      total_volume_24h_usd: Math.round(totalVol),
-      total_solana_dex_liquidity_usd: Math.round(totalLiq),
-    },
-    matched_assets: matchedAssets.map(fmtCompactAsset),
-  };
-
   if (executionRankings.length > 0) {
-    contextPayload.issuer_execution_scores = executionRankings.map((r) => ({
-      underlying: r.underlying,
-      spread_pct: r.spread?.spread_pct ?? 0,
-      spread_verdict: r.spread?.verdict ?? 'normal',
-      issuers: r.scores.map((s) => ({
-        symbol: s.symbol.toUpperCase(),
-        issuer: s.issuer,
-        score: s.score,
-        verdict: s.verdict,
-        price_vs_median_pct: s.price_vs_median_pct,
-        reason: s.reason,
-      })),
-    }));
+    lines.push('ISSUER_SCORES:');
+    for (const r of executionRankings) {
+      const spreadStr = r.spread
+        ? `spread ${r.spread.spread_pct.toFixed(2)}% (${r.spread.verdict})`
+        : 'spread 0%';
+      const issuerList = r.scores
+        .map(
+          (s) =>
+            `${s.symbol.toUpperCase()}[${s.issuer}] ${s.score}/100 ${s.verdict} (vsMed ${fmtPct(s.price_vs_median_pct)}; ${s.reason})`
+        )
+        .join(' ; ');
+      lines.push(`- ${r.underlying} (${spreadStr}): ${issuerList}`);
+    }
   }
 
-  if (topSpreads.length > 0) {
-    contextPayload.top_market_spreads = topSpreads;
+  // Top spreads across the market only for spread_scan / market_recap
+  if (intent === 'spread_scan' || intent === 'market_recap') {
+    const topSpreads = groups
+      .map((g) => assessGroupSpread(g))
+      .filter((s): s is NonNullable<typeof s> => s !== null && s.spread_pct >= 0.25)
+      .sort((a, b) => {
+        if (a.actionable !== b.actionable) return a.actionable ? -1 : 1;
+        return b.spread_pct - a.spread_pct;
+      })
+      .slice(0, 5);
+
+    if (topSpreads.length > 0) {
+      lines.push('TOP_SPREADS:');
+      for (const s of topSpreads) {
+        lines.push(
+          `- ${s.underlying_ticker}: ${s.cheaper.symbol.toUpperCase()} ${fmtPrice(s.cheaper.price_usd)} (liq ${fmtUsd(s.cheaper.dex_liquidity_usd)}) vs ${s.pricier.symbol.toUpperCase()} ${fmtPrice(s.pricier.price_usd)} (liq ${fmtUsd(s.pricier.dex_liquidity_usd)}) | gap ${s.spread_pct.toFixed(2)}% | ${s.verdict}`
+        );
+      }
+    }
   }
 
   if (focusedPulse) {
-    contextPayload.focused_pulse_item = {
-      kind: focusedPulse.kind,
-      severity: focusedPulse.severity,
-      title: focusedPulse.title,
-      summary: focusedPulse.summary,
-      body: focusedPulse.body,
-      created_at: focusedPulse.created_at,
-    };
+    lines.push(
+      `FOCUSED_PULSE [${focusedPulse.kind}/${focusedPulse.severity}]: ${focusedPulse.title} — ${focusedPulse.summary}`
+    );
+    if (focusedPulse.body && focusedPulse.body !== focusedPulse.summary) {
+      lines.push(focusedPulse.body.slice(0, 500));
+    }
   }
 
-  contextPayload.latest_pulse = recentPulse.slice(0, 4).map((p) => ({
-    kind: p.kind,
-    severity: p.severity,
-    title: p.title,
-    summary: p.summary,
-    created_at: p.created_at,
-  }));
+  // Only include latest pulse feed when relevant to the intent
+  if (
+    intent === 'news_impact' ||
+    intent === 'market_recap' ||
+    (intent === 'general' && !req.activeAssetId && !focusedPulse)
+  ) {
+    const pulseSlice = recentPulse.slice(0, 3);
+    if (pulseSlice.length > 0) {
+      lines.push('LATEST_PULSE:');
+      for (const p of pulseSlice) {
+        lines.push(`- [${p.kind}/${p.severity}] ${p.title}: ${p.summary.slice(0, 160)}`);
+      }
+    }
+  }
 
+  // Include full wallet holdings only when user asks about portfolio; otherwise a 1-line note
   if (hasPortfolio && req.portfolio) {
     const totalVal = req.portfolio.reduce((s, h) => s + h.value_usd, 0);
-    contextPayload.connected_wallet_portfolio = {
-      total_value_usd: Number(totalVal.toFixed(2)),
-      holdings: req.portfolio.slice(0, 12),
-    };
+    if (intent === 'portfolio_check') {
+      lines.push(`WALLET_PORTFOLIO (total ${fmtUsd(totalVal)}):`);
+      for (const h of req.portfolio.slice(0, 10)) {
+        lines.push(
+          `- ${h.symbol.toUpperCase()} (${h.category}): ${h.balance} units = $${h.value_usd.toFixed(2)}`
+        );
+      }
+    } else {
+      lines.push(`WALLET_NOTE: user holds ${req.portfolio.length} RWA positions totaling ${fmtUsd(totalVal)}`);
+    }
   }
 
-  const systemPrompt = [
-    'You are Ravee Copilot, a crisp, calm Solana Real-World Asset (RWA) desk analyst.',
-    'Answer in plain English with concise bullets and exact numbers grounded STRICTLY in the LIVE DATA JSON below.',
-    'Rules:',
-    '- NEVER invent prices, yields, liquidity, or token symbols not present in the LIVE DATA JSON.',
-    '- When comparing Solana issuers of the same underlying (e.g. NVDAX vs NVDAON, PAXG vs XAUT0), cite our issuer_execution_scores (score/100, preferred vs thin_liquidity) and DEX liquidity.',
-    '- Keep responses tight (typically 80-180 words unless the user asks for a deep dive). No hype, no emojis, no "As an AI..." disclaimers.',
-    '- If an asset or figure is not in the live dataset, say so directly.',
-    '',
-    'LIVE DATA JSON:',
-    JSON.stringify(contextPayload),
-  ].join('\n');
-
+  const liveDataBlock = `LIVE DATA:\n${lines.join('\n')}`;
   const citations = matchedAssets.slice(0, 6).map(toCitation);
+  const cacheKey = buildSingleTurnCacheKey(
+    trimmedMessages,
+    hasPortfolio,
+    req.activeAssetId,
+    req.pulseItemId
+  );
 
   return {
     intent,
-    systemPrompt,
+    systemPrompt: STATIC_SYSTEM_PROMPT,
+    liveDataBlock,
     citations,
     model: getLlmModel('copilot'),
     messages: trimmedMessages,
+    cacheKey,
   };
+}
+
+function buildLlmMessages(ctx: PreparedCopilotContext) {
+  // Attach LIVE DATA to the latest user message so the static system prompt +
+  // earlier conversation turns remain identical and eligible for prefix caching.
+  const msgs = ctx.messages.map((m, idx) => {
+    if (idx === ctx.messages.length - 1 && m.role === 'user') {
+      return {
+        role: 'user' as const,
+        content: `${ctx.liveDataBlock}\n\nUSER QUESTION:\n${m.content}`,
+      };
+    }
+    return { role: m.role, content: m.content };
+  });
+
+  return [{ role: 'system' as const, content: ctx.systemPrompt }, ...msgs];
+}
+
+function buildMuseParams(ctx: PreparedCopilotContext, stream: boolean) {
+  const model = ctx.model;
+  return {
+    model,
+    temperature: 0.25,
+    max_tokens: 1024,
+    stream,
+    // Keep reasoning concise on Muse Ember so content tokens stream quickly
+    ...(model.includes('muse-ember') ? { reasoning: { effort: 'low' } } : {}),
+    messages: buildLlmMessages(ctx),
+  };
+}
+
+async function* streamCachedText(text: string): AsyncGenerator<CopilotStreamChunk> {
+  const chunkSize = 48;
+  for (let i = 0; i < text.length; i += chunkSize) {
+    yield { choices: [{ delta: { content: text.slice(i, i + chunkSize) } }] };
+  }
+}
+
+async function* tapAndCacheStream(
+  rawStream: AsyncIterable<CopilotStreamChunk>,
+  cacheKey: string,
+  meta: Omit<CachedCopilotReply, 'reply' | 'generated_at'>
+): AsyncGenerator<CopilotStreamChunk> {
+  let full = '';
+  for await (const chunk of rawStream) {
+    const delta = chunk.choices[0]?.delta?.content;
+    if (delta) full += delta;
+    yield chunk;
+  }
+  const trimmed = full.trim();
+  if (trimmed.length > 0) {
+    copilotReplyCache.set(cacheKey, {
+      ...meta,
+      reply: trimmed,
+      generated_at: new Date().toISOString(),
+    });
+  }
 }
 
 export async function generateCopilotReply(
@@ -468,50 +511,45 @@ export async function generateCopilotReply(
   }
 
   const ctx = await prepareCopilotContext(req);
+
+  if (ctx.cacheKey) {
+    const cached = copilotReplyCache.get(ctx.cacheKey);
+    if (cached) {
+      return {
+        reply: cached.value.reply,
+        citations: cached.value.citations,
+        intent: cached.value.intent,
+        generated_at: cached.value.generated_at,
+      };
+    }
+  }
+
   const openai = getLlmClient();
-  const fallbackModel = getLlmModel('copilot_fallback');
-
-  const buildParams = (model: string, stream: boolean) => ({
-    model,
-    temperature: 0.25,
-    max_tokens: 2048,
-    stream,
-    // Keep reasoning concise on reasoning-enabled models (like meta/muse-ember-1.1:free)
-    // so content tokens stream quickly without hitting max_tokens.
-    ...(model.includes('muse-ember') ? { reasoning: { effort: 'low' } } : {}),
-    messages: [
-      { role: 'system' as const, content: ctx.systemPrompt },
-      ...ctx.messages,
-    ],
-  });
-
   let reply = 'No response generated.';
-  try {
-    const completion = await openai.chat.completions.create(
-      buildParams(ctx.model, false) as Parameters<typeof openai.chat.completions.create>[0]
-    );
-    if ('choices' in completion) {
-      reply = completion.choices[0]?.message?.content?.trim() ?? reply;
-    }
-  } catch (primaryErr) {
-    if (fallbackModel === ctx.model) throw primaryErr;
-    console.warn(
-      `[copilot] Primary model ${ctx.model} failed, falling back to ${fallbackModel}:`,
-      primaryErr instanceof Error ? primaryErr.message : primaryErr
-    );
-    const fallbackCompletion = await openai.chat.completions.create(
-      buildParams(fallbackModel, false) as Parameters<typeof openai.chat.completions.create>[0]
-    );
-    if ('choices' in fallbackCompletion) {
-      reply = fallbackCompletion.choices[0]?.message?.content?.trim() ?? reply;
-    }
+
+  const completion = await openai.chat.completions.create(
+    buildMuseParams(ctx, false) as Parameters<typeof openai.chat.completions.create>[0]
+  );
+  if ('choices' in completion) {
+    reply = completion.choices[0]?.message?.content?.trim() ?? reply;
+  }
+
+  const generatedAt = new Date().toISOString();
+  if (ctx.cacheKey && reply !== 'No response generated.') {
+    copilotReplyCache.set(ctx.cacheKey, {
+      reply,
+      intent: ctx.intent,
+      model: ctx.model,
+      citations: ctx.citations,
+      generated_at: generatedAt,
+    });
   }
 
   return {
     reply,
     citations: ctx.citations,
     intent: ctx.intent,
-    generated_at: new Date().toISOString(),
+    generated_at: generatedAt,
   };
 }
 
@@ -521,45 +559,39 @@ export async function createCopilotStream(req: CopilotRequest) {
   }
 
   const ctx = await prepareCopilotContext(req);
-  const openai = getLlmClient();
-  const fallbackModel = getLlmModel('copilot_fallback');
 
-  const buildStreamParams = (model: string) => ({
-    model,
-    temperature: 0.25,
-    max_tokens: 2048,
-    stream: true as const,
-    ...(model.includes('muse-ember') ? { reasoning: { effort: 'low' } } : {}),
-    messages: [
-      { role: 'system' as const, content: ctx.systemPrompt },
-      ...ctx.messages,
-    ],
-  });
-
-  let activeModel = ctx.model;
-  let stream;
-  try {
-    stream = await openai.chat.completions.create(
-      buildStreamParams(ctx.model) as Parameters<typeof openai.chat.completions.create>[0] & {
-        stream: true;
-      }
-    );
-  } catch (primaryErr) {
-    if (fallbackModel === ctx.model) throw primaryErr;
-    console.warn(
-      `[copilot] Primary model ${ctx.model} rate-limited/unavailable, falling back to ${fallbackModel}:`,
-      primaryErr instanceof Error ? primaryErr.message : primaryErr
-    );
-    activeModel = fallbackModel;
-    stream = await openai.chat.completions.create(
-      buildStreamParams(fallbackModel) as Parameters<typeof openai.chat.completions.create>[0] & {
-        stream: true;
-      }
-    );
+  if (ctx.cacheKey) {
+    const cached = copilotReplyCache.get(ctx.cacheKey);
+    if (cached) {
+      return {
+        ctx: {
+          ...ctx,
+          intent: cached.value.intent,
+          model: cached.value.model,
+          citations: cached.value.citations,
+        },
+        stream: streamCachedText(cached.value.reply),
+      };
+    }
   }
 
+  const openai = getLlmClient();
+  const rawStream = (await openai.chat.completions.create(
+    buildMuseParams(ctx, true) as Parameters<typeof openai.chat.completions.create>[0] & {
+      stream: true;
+    }
+  )) as AsyncIterable<CopilotStreamChunk>;
+
+  const stream = ctx.cacheKey
+    ? tapAndCacheStream(rawStream, ctx.cacheKey, {
+        intent: ctx.intent,
+        model: ctx.model,
+        citations: ctx.citations,
+      })
+    : rawStream;
+
   return {
-    ctx: { ...ctx, model: activeModel },
+    ctx,
     stream,
   };
 }

@@ -1,5 +1,6 @@
 import type { PulseSentiment, PulseSeverity, RwaAsset } from '@ravee/shared';
 import { fetchAllNewsCandidates, type RawNewsArticle } from '../news-sources.js';
+import { getAssetsSnapshot, invalidatePulseCache } from '../store.js';
 import { supabase } from '../supabase.js';
 
 export interface NewsTriageResult {
@@ -127,18 +128,14 @@ export async function runNewsTriage(): Promise<NewsTriageResult> {
   const ranAt = new Date().toISOString();
   const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
 
-  const [candidates, { data: existingRows }, { data: assetRows }] = await Promise.all([
+  const [candidates, { data: existingRows }, snap] = await Promise.all([
     fetchAllNewsCandidates(),
     supabase
       .from('ravee_pulse_items')
       .select('metrics')
       .eq('kind', 'news')
       .gte('created_at', sevenDaysAgo),
-    supabase
-      .from('ravee_assets')
-      .select('coingecko_id, symbol, name, category, issuer, underlying_ticker, dex_liquidity_usd')
-      .order('dex_liquidity_usd', { ascending: false, nullsFirst: false })
-      .limit(200),
+    getAssetsSnapshot(),
   ]);
 
   const seenUrls = new Set<string>();
@@ -160,7 +157,9 @@ export async function runNewsTriage(): Promise<NewsTriageResult> {
     };
   }
 
-  const assets = (assetRows ?? []) as RwaAsset[];
+  const assets = [...snap.assets]
+    .sort((a, b) => (b.dex_liquidity_usd ?? 0) - (a.dex_liquidity_usd ?? 0))
+    .slice(0, 200);
   const tickerMap = buildTickerAssetMap(assets);
 
   const ranked = unseen
@@ -211,6 +210,7 @@ export async function runNewsTriage(): Promise<NewsTriageResult> {
     if (insertErr) {
       throw new Error(`News triage failed inserting items: ${insertErr.message}`);
     }
+    invalidatePulseCache();
   }
 
   console.log(

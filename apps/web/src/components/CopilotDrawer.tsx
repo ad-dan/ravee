@@ -155,8 +155,8 @@ export function CopilotDrawer({
 
   const { data: assets = [] } = useQuery({
     queryKey: ['ravee-assets', 'all'],
-    queryFn: () => fetchAssets({ limit: 250 }),
-    staleTime: 60_000,
+    queryFn: () => fetchAssets({ limit: 300 }),
+    staleTime: 120_000,
     enabled: open,
   });
 

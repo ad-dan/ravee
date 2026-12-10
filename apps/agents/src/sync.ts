@@ -9,6 +9,8 @@ import {
   fetchSolanaMintMap,
   type CoinMarketEntry,
 } from './coingecko.js';
+import { mapWithConcurrency } from './cache.js';
+import { setAssetsSnapshot } from './store.js';
 import { supabase } from './supabase.js';
 
 export const RWA_COINGECKO_CATEGORIES = [
@@ -138,43 +140,52 @@ async function runSync(forceRefreshMintMap: boolean): Promise<SyncResult> {
   const mintMap = await fetchSolanaMintMap(forceRefreshMintMap);
   console.log(`[sync] Loaded ${mintMap.size} Solana SPL mint mappings`);
 
-  // Fetch all RWA categories sequentially (gentle on rate limits, fast on Pro)
+  // Fetch all RWA categories with bounded concurrency (fast on Pro, gentle on rate limits)
   const merged = new Map<
     string,
     { coin: CoinMarketEntry; categories: Set<string> }
   >();
   let categoriesFetched = 0;
 
-  for (const cat of RWA_COINGECKO_CATEGORIES) {
-    try {
-      const markets = await fetchRwaMarketsByCategory(cat);
-      categoriesFetched += 1;
-
-      for (const coin of markets) {
-        if (!mintMap.has(coin.id)) continue;
-
-        const existing = merged.get(coin.id);
-        if (existing) {
-          existing.categories.add(cat);
-          // Prefer entry that has market_cap / sparkline populated
-          if (
-            (existing.coin.market_cap ?? 0) === 0 &&
-            (coin.market_cap ?? 0) > 0
-          ) {
-            existing.coin = coin;
-          }
-        } else {
-          merged.set(coin.id, {
-            coin,
-            categories: new Set([cat]),
-          });
-        }
+  const categoryResults = await mapWithConcurrency(
+    RWA_COINGECKO_CATEGORIES,
+    4,
+    async (cat) => {
+      try {
+        const markets = await fetchRwaMarketsByCategory(cat);
+        return { cat, markets };
+      } catch (err) {
+        console.warn(
+          `[sync] Failed to fetch category "${cat}":`,
+          err instanceof Error ? err.message : err
+        );
+        return null;
       }
-    } catch (err) {
-      console.warn(
-        `[sync] Failed to fetch category "${cat}":`,
-        err instanceof Error ? err.message : err
-      );
+    }
+  );
+
+  for (const entry of categoryResults) {
+    if (!entry) continue;
+    categoriesFetched += 1;
+    for (const coin of entry.markets) {
+      if (!mintMap.has(coin.id)) continue;
+
+      const existing = merged.get(coin.id);
+      if (existing) {
+        existing.categories.add(entry.cat);
+        // Prefer entry that has market_cap / sparkline populated
+        if (
+          (existing.coin.market_cap ?? 0) === 0 &&
+          (coin.market_cap ?? 0) > 0
+        ) {
+          existing.coin = coin;
+        }
+      } else {
+        merged.set(coin.id, {
+          coin,
+          categories: new Set([entry.cat]),
+        });
+      }
     }
   }
 
@@ -272,6 +283,11 @@ async function runSync(forceRefreshMintMap: boolean): Promise<SyncResult> {
         `Supabase upsert failed at chunk ${i / chunkSize + 1}: ${error.message}`
       );
     }
+  }
+
+  // Refresh in-memory snapshot immediately so API & Copilot read from RAM
+  if (rows.length > 0) {
+    setAssetsSnapshot(rows);
   }
 
   const durationMs = Date.now() - startedAt;

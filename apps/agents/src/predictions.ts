@@ -4,6 +4,7 @@ import {
   type RwaPredictionMarket,
 } from '@ravee/shared';
 import { env } from './env.js';
+import { SwrCache } from './cache.js';
 
 const JUP_PREDICTION_BASE = 'https://api.jup.ag/prediction/v1';
 
@@ -14,7 +15,8 @@ function jupHeaders(extra?: Record<string, string>): Record<string, string> {
     ...extra,
   };
 }
-const CACHE_TTL_MS = 5 * 60_000;
+const FRESH_TTL_MS = 15 * 60_000;
+const STALE_TTL_MS = 12 * 60 * 60_000;
 
 interface JupEventSummary {
   eventId: string;
@@ -41,7 +43,24 @@ interface JupMarket {
   };
 }
 
-const cache = new Map<string, { expiresAt: number; items: RwaPredictionMarket[] }>();
+const assetPredictionsCache = new SwrCache<RwaPredictionMarket[]>({
+  freshTtlMs: FRESH_TTL_MS,
+  staleTtlMs: STALE_TTL_MS,
+  maxEntries: 300,
+});
+
+const queryPredictionsCache = new SwrCache<RwaPredictionMarket[]>({
+  freshTtlMs: FRESH_TTL_MS,
+  staleTtlMs: STALE_TTL_MS,
+  maxEntries: 300,
+});
+
+export function getPredictionsCacheStats() {
+  return {
+    by_asset: assetPredictionsCache.stats(),
+    by_query: queryPredictionsCache.stats(),
+  };
+}
 
 async function jupFetch<T>(path: string): Promise<T | null> {
   const controller = new AbortController();
@@ -113,45 +132,48 @@ async function searchAndHydrate(
   matchType: 'direct' | 'macro',
   limit = 3
 ): Promise<RwaPredictionMarket[]> {
-  const res = await jupFetch<{ data?: JupEventSummary[] }>(
-    `/events/search?query=${encodeURIComponent(query)}&limit=8`
-  );
-  const candidates = (res?.data ?? [])
-    .filter((e) => e.isActive !== false && e.eventId && e.metadata?.title)
-    .sort((a, b) => parseMicroUsd(b.volumeUsd) - parseMicroUsd(a.volumeUsd))
-    .slice(0, 5);
+  const queryKey = `${matchType}:${query.trim().toLowerCase()}:${limit}`;
+  return queryPredictionsCache.getOrFetch(queryKey, async () => {
+    const res = await jupFetch<{ data?: JupEventSummary[] }>(
+      `/events/search?query=${encodeURIComponent(query)}&limit=8`
+    );
+    const candidates = (res?.data ?? [])
+      .filter((e) => e.isActive !== false && e.eventId && e.metadata?.title)
+      .sort((a, b) => parseMicroUsd(b.volumeUsd) - parseMicroUsd(a.volumeUsd))
+      .slice(0, 5);
 
-  if (candidates.length === 0) return [];
+    if (candidates.length === 0) return [];
 
-  const hydrated = await Promise.all(
-    candidates.map((ev) =>
-      jupFetch<JupEventSummary>(`/events/${encodeURIComponent(ev.eventId)}?includeMarkets=true`)
-    )
-  );
+    const hydrated = await Promise.all(
+      candidates.map((ev) =>
+        jupFetch<JupEventSummary>(`/events/${encodeURIComponent(ev.eventId)}?includeMarkets=true`)
+      )
+    );
 
-  const items: RwaPredictionMarket[] = [];
-  for (const ev of hydrated) {
-    if (!ev || !ev.metadata?.title) continue;
-    const best = extractBestMarket(ev);
-    if (!best) continue;
+    const items: RwaPredictionMarket[] = [];
+    for (const ev of hydrated) {
+      if (!ev || !ev.metadata?.title) continue;
+      const best = extractBestMarket(ev);
+      if (!best) continue;
 
-    items.push({
-      event_id: ev.eventId,
-      market_id: best.marketId,
-      title: ev.metadata.title,
-      outcome_label: best.outcomeLabel,
-      yes_pct: best.yesPct,
-      no_pct: best.noPct,
-      volume_usd: parseMicroUsd(ev.volumeUsd),
-      venue: 'Jupiter',
-      url: `https://jup.ag/prediction/${encodeURIComponent(ev.eventId)}`,
-      match_type: matchType,
-    });
+      items.push({
+        event_id: ev.eventId,
+        market_id: best.marketId,
+        title: ev.metadata.title,
+        outcome_label: best.outcomeLabel,
+        yes_pct: best.yesPct,
+        no_pct: best.noPct,
+        volume_usd: parseMicroUsd(ev.volumeUsd),
+        venue: 'Jupiter',
+        url: `https://jup.ag/prediction/${encodeURIComponent(ev.eventId)}`,
+        match_type: matchType,
+      });
 
-    if (items.length >= limit) break;
-  }
+      if (items.length >= limit) break;
+    }
 
-  return items;
+    return items;
+  });
 }
 
 function getMacroFallbackQuery(asset: RwaAsset): string {
@@ -164,36 +186,40 @@ function getMacroFallbackQuery(asset: RwaAsset): string {
 export async function fetchRelatedPredictions(
   asset: RwaAsset
 ): Promise<RwaPredictionMarket[]> {
-  const cacheKey = asset.coingecko_id;
-  const now = Date.now();
-  const cached = cache.get(cacheKey);
-  if (cached && cached.expiresAt > now) {
-    return cached.items;
-  }
-
   const clean = getCleanAssetDisplay(asset);
-  let items: RwaPredictionMarket[] = [];
+  // Key by canonical underlying/category so multi-issuer variants (e.g. NVDAX & NVDAON) share cache
+  const cacheKey =
+    asset.category === 'treasuries'
+      ? 'cat:treasuries'
+      : `sym:${(asset.underlying_ticker ?? clean.displaySymbol ?? asset.coingecko_id).toUpperCase()}`;
 
-  // 1. Direct Solana-native Jupiter Prediction search by clean asset name
-  if (asset.category !== 'treasuries') {
-    const primaryQuery =
-      clean.displayName.length >= 3 ? clean.displayName : clean.displaySymbol;
-    items = await searchAndHydrate(primaryQuery, 'direct', 3);
+  return assetPredictionsCache.getOrFetch(cacheKey, async () => {
+    let items: RwaPredictionMarket[] = [];
 
-    // Try underlying ticker if name yielded nothing
-    if (items.length === 0 && clean.displaySymbol.length >= 3 && clean.displaySymbol !== primaryQuery.toUpperCase()) {
-      items = await searchAndHydrate(clean.displaySymbol, 'direct', 3);
+    // 1. Direct Solana-native Jupiter Prediction search by clean asset name
+    if (asset.category !== 'treasuries') {
+      const primaryQuery =
+        clean.displayName.length >= 3 ? clean.displayName : clean.displaySymbol;
+      items = await searchAndHydrate(primaryQuery, 'direct', 3);
+
+      // Try underlying ticker if name yielded nothing
+      if (
+        items.length === 0 &&
+        clean.displaySymbol.length >= 3 &&
+        clean.displaySymbol !== primaryQuery.toUpperCase()
+      ) {
+        items = await searchAndHydrate(clean.displaySymbol, 'direct', 3);
+      }
     }
-  }
 
-  // 2. Macro fallback on Jupiter Prediction if no direct stock market exists
-  if (items.length === 0) {
-    const macroQuery = getMacroFallbackQuery(asset);
-    items = await searchAndHydrate(macroQuery, 'macro', 3);
-  }
+    // 2. Macro fallback on Jupiter Prediction if no direct stock market exists
+    if (items.length === 0) {
+      const macroQuery = getMacroFallbackQuery(asset);
+      items = await searchAndHydrate(macroQuery, 'macro', 3);
+    }
 
-  cache.set(cacheKey, { expiresAt: now + CACHE_TTL_MS, items });
-  return items;
+    return items;
+  });
 }
 
 const SOLANA_USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';

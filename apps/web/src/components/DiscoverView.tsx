@@ -118,13 +118,13 @@ export function DiscoverView() {
   const { data: overview, isLoading: overviewLoading } = useQuery({
     queryKey: ['ravee-overview'],
     queryFn: fetchOverview,
-    staleTime: 45_000,
+    staleTime: 120_000,
   });
 
   const { data: allAssets = [], isLoading: assetsLoading } = useQuery({
     queryKey: ['ravee-assets', 'all'],
     queryFn: () => fetchAssets({ limit: 300 }),
-    staleTime: 45_000,
+    staleTime: 120_000,
   });
 
   useEffect(() => {
@@ -190,7 +190,7 @@ export function DiscoverView() {
     queryFn: () =>
       fetchAssetChart(heroAsset!.coingecko_id, heroRange, heroAsset?.sparkline_7d),
     enabled: Boolean(heroAsset),
-    staleTime: 60_000,
+    staleTime: 180_000,
   });
 
   const heroChartPrices = useMemo<[number, number][]>(() => {

@@ -42,7 +42,6 @@ async function fetchFromAgents<T>(path: string, timeoutMs = 4500): Promise<T | n
   try {
     const res = await fetch(`${AGENTS_API_URL}${path}`, {
       signal: controller.signal,
-      cache: 'no-store',
     });
     if (!res.ok) return null;
     return (await res.json()) as T;

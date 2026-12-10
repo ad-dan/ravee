@@ -1,4 +1,5 @@
 import { env } from './env.js';
+import { mapWithConcurrency, SwrCache } from './cache.js';
 
 export interface CoinListEntry {
   id: string;
@@ -82,10 +83,25 @@ const SOLANA_MINT_REGEX = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 let coinsListCache: { expiresAt: number; map: Map<string, string> } | null =
   null;
 
-const chartCache = new Map<
-  string,
-  { expiresAt: number; data: MarketChartData }
->();
+const chartCache = new SwrCache<MarketChartData>({
+  freshTtlMs: env.CHART_CACHE_TTL_MS,
+  staleTtlMs: 4 * 60 * 60_000, // serve stale up to 4h while refreshing in background
+  maxEntries: 600,
+});
+
+export function getChartCacheStats() {
+  return chartCache.stats();
+}
+
+function getChartTtls(days: string): { freshTtlMs: number; staleTtlMs: number } {
+  if (days === '180' || days === '365' || days === 'max') {
+    return { freshTtlMs: 60 * 60_000, staleTtlMs: 24 * 60 * 60_000 };
+  }
+  if (days === '14' || days === '30' || days === '90') {
+    return { freshTtlMs: 15 * 60_000, staleTtlMs: 12 * 60 * 60_000 };
+  }
+  return { freshTtlMs: env.CHART_CACHE_TTL_MS, staleTtlMs: 4 * 60 * 60_000 };
+}
 
 function parseFiniteNumber(value: unknown): number | null {
   if (typeof value === 'number') {
@@ -226,23 +242,28 @@ export async function fetchOnchainSolanaTokens(
   const uniqueMints = Array.from(new Set(mints.filter(Boolean)));
   const result = new Map<string, OnchainTokenMetrics>();
   const batchSize = 30;
-
+  const chunks: string[][] = [];
   for (let i = 0; i < uniqueMints.length; i += batchSize) {
-    const chunk = uniqueMints.slice(i, i + batchSize);
-    const encoded = chunk.map((m) => encodeURIComponent(m)).join(',');
+    chunks.push(uniqueMints.slice(i, i + batchSize));
+  }
 
-    let payload: OnchainMultiResponse;
+  const payloads = await mapWithConcurrency(chunks, 4, async (chunk, idx) => {
+    const encoded = chunk.map((m) => encodeURIComponent(m)).join(',');
     try {
-      payload = await cgFetch<OnchainMultiResponse>(
+      return await cgFetch<OnchainMultiResponse>(
         `/onchain/networks/solana/tokens/multi/${encoded}?include=top_pools`
       );
     } catch (err) {
       console.warn(
-        `[coingecko] Onchain multi batch ${i / batchSize + 1} failed:`,
+        `[coingecko] Onchain multi batch ${idx + 1} failed:`,
         err instanceof Error ? err.message : err
       );
-      continue;
+      return null;
     }
+  });
+
+  for (const payload of payloads) {
+    if (!payload) continue;
 
     const poolMap = new Map<
       string,
@@ -303,36 +324,35 @@ export async function fetchCoinMarketChart(
   days: string
 ): Promise<MarketChartData> {
   const cacheKey = `${coingeckoId}:${days}`;
-  const now = Date.now();
-  const cached = chartCache.get(cacheKey);
-  if (cached && cached.expiresAt > now) {
-    return cached.data;
-  }
+  const ttls = getChartTtls(days);
 
-  const params = new URLSearchParams({
-    vs_currency: 'usd',
-    days,
-  });
+  return chartCache.getOrFetch(
+    cacheKey,
+    async () => {
+      const now = Date.now();
+      const params = new URLSearchParams({
+        vs_currency: 'usd',
+        days,
+      });
 
-  const raw = await cgFetch<{
-    prices?: [number, number][];
-    market_caps?: [number, number][];
-    total_volumes?: [number, number][];
-  }>(`/coins/${encodeURIComponent(coingeckoId)}/market_chart?${params.toString()}`);
+      const raw = await cgFetch<{
+        prices?: [number, number][];
+        market_caps?: [number, number][];
+        total_volumes?: [number, number][];
+      }>(`/coins/${encodeURIComponent(coingeckoId)}/market_chart?${params.toString()}`);
 
-  const data: MarketChartData = {
-    coingecko_id: coingeckoId,
-    days,
-    prices: Array.isArray(raw.prices) ? raw.prices : [],
-    market_caps: Array.isArray(raw.market_caps) ? raw.market_caps : [],
-    total_volumes: Array.isArray(raw.total_volumes) ? raw.total_volumes : [],
-    cached_at: new Date(now).toISOString(),
-  };
-
-  chartCache.set(cacheKey, {
-    expiresAt: now + env.CHART_CACHE_TTL_MS,
-    data,
-  });
-
-  return data;
+      return {
+        coingecko_id: coingeckoId,
+        days,
+        prices: Array.isArray(raw.prices) ? raw.prices : [],
+        market_caps: Array.isArray(raw.market_caps) ? raw.market_caps : [],
+        total_volumes: Array.isArray(raw.total_volumes) ? raw.total_volumes : [],
+        cached_at: new Date(now).toISOString(),
+      };
+    },
+    {
+      ...ttls,
+      shouldCache: (data) => data.prices.length > 0,
+    }
+  );
 }

@@ -8,6 +8,7 @@ import {
   type RwaAsset,
 } from '@ravee/shared';
 import { supabase } from '../supabase.js';
+import { getAssetsSnapshot, invalidatePulseCache } from '../store.js';
 import { fetchRelatedPredictions } from '../predictions.js';
 
 export interface WatchdogRunResult {
@@ -55,20 +56,18 @@ export async function runWatchdog(): Promise<WatchdogRunResult> {
   const ranAt = new Date().toISOString();
   const cooldownSince = new Date(Date.now() - COOLDOWN_MS).toISOString();
 
-  const [{ data: assetRows, error: assetErr }, { data: recentRows, error: recentErr }] =
-    await Promise.all([
-      supabase.from('ravee_assets').select('*'),
-      supabase
-        .from('ravee_pulse_items')
-        .select('severity, metrics, created_at')
-        .in('kind', ['spread', 'alert'])
-        .gte('created_at', cooldownSince),
-    ]);
+  const [snap, { data: recentRows, error: recentErr }] = await Promise.all([
+    getAssetsSnapshot(),
+    supabase
+      .from('ravee_pulse_items')
+      .select('severity, metrics, created_at')
+      .in('kind', ['spread', 'alert'])
+      .gte('created_at', cooldownSince),
+  ]);
 
-  if (assetErr) throw new Error(`Watchdog failed loading assets: ${assetErr.message}`);
   if (recentErr) throw new Error(`Watchdog failed loading recent pulse: ${recentErr.message}`);
 
-  const assets = (assetRows ?? []) as RwaAsset[];
+  const assets = snap.assets;
   const recentByKey = new Map<string, PulseSeverity>();
 
   for (const row of recentRows ?? []) {
@@ -323,6 +322,7 @@ export async function runWatchdog(): Promise<WatchdogRunResult> {
       if (item.kind === 'spread') spreadsInserted += 1;
       else alertsInserted += 1;
     }
+    invalidatePulseCache();
   }
 
   console.log(

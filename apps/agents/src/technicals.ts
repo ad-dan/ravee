@@ -1,8 +1,16 @@
 import type { RwaAssetTechnicals } from '@ravee/shared';
+import { SwrCache } from './cache.js';
 import { fetchCoinMarketChart } from './coingecko.js';
 
-const CACHE_TTL_MS = 10 * 60_000;
-const cache = new Map<string, { expiresAt: number; data: RwaAssetTechnicals }>();
+const cache = new SwrCache<RwaAssetTechnicals>({
+  freshTtlMs: 30 * 60_000,
+  staleTtlMs: 24 * 60 * 60_000,
+  maxEntries: 300,
+});
+
+export function getTechnicalsCacheStats() {
+  return cache.stats();
+}
 
 function toDailyCloses(prices: [number, number][]): number[] {
   const byDay = new Map<string, number>();
@@ -70,87 +78,81 @@ function computeAnnualizedVolatility(closes: number[], period = 30): number | nu
 export async function computeAssetTechnicals(
   coingeckoId: string
 ): Promise<RwaAssetTechnicals> {
-  const now = Date.now();
-  const cached = cache.get(coingeckoId);
-  if (cached && cached.expiresAt > now) {
-    return cached.data;
-  }
+  return cache.getOrFetch(coingeckoId, async () => {
+    const now = Date.now();
+    const chart = await fetchCoinMarketChart(coingeckoId, '365');
+    const closes = toDailyCloses(chart.prices);
+    const current = closes.length > 0 ? closes[closes.length - 1] : null;
 
-  const chart = await fetchCoinMarketChart(coingeckoId, '365');
-  const closes = toDailyCloses(chart.prices);
-  const current = closes.length > 0 ? closes[closes.length - 1] : null;
+    const rsi14 = computeWilderRsi(closes, 14);
+    const rsiSignal: RwaAssetTechnicals['rsi_signal'] =
+      rsi14 === null
+        ? null
+        : rsi14 <= 30
+          ? 'Oversold'
+          : rsi14 >= 70
+            ? 'Overbought'
+            : 'Neutral';
 
-  const rsi14 = computeWilderRsi(closes, 14);
-  const rsiSignal: RwaAssetTechnicals['rsi_signal'] =
-    rsi14 === null
-      ? null
-      : rsi14 <= 30
-        ? 'Oversold'
-        : rsi14 >= 70
-          ? 'Overbought'
-          : 'Neutral';
+    const sma50 = computeSma(closes, 50);
+    const sma200 = computeSma(closes, 200);
 
-  const sma50 = computeSma(closes, 50);
-  const sma200 = computeSma(closes, 200);
-
-  let trendLabel: string | null = null;
-  let trendPositive: boolean | null = null;
-  if (current !== null) {
-    if (sma200 !== null) {
-      trendPositive = current >= sma200;
-      trendLabel = trendPositive ? 'Above 200D MA' : 'Below 200D MA';
-    } else if (sma50 !== null) {
-      trendPositive = current >= sma50;
-      trendLabel = trendPositive ? 'Above 50D MA' : 'Below 50D MA';
-    } else if (closes.length >= 14) {
-      const sma14 = computeSma(closes, 14)!;
-      trendPositive = current >= sma14;
-      trendLabel = trendPositive ? 'Above 14D MA' : 'Below 14D MA';
+    let trendLabel: string | null = null;
+    let trendPositive: boolean | null = null;
+    if (current !== null) {
+      if (sma200 !== null) {
+        trendPositive = current >= sma200;
+        trendLabel = trendPositive ? 'Above 200D MA' : 'Below 200D MA';
+      } else if (sma50 !== null) {
+        trendPositive = current >= sma50;
+        trendLabel = trendPositive ? 'Above 50D MA' : 'Below 50D MA';
+      } else if (closes.length >= 14) {
+        const sma14 = computeSma(closes, 14)!;
+        trendPositive = current >= sma14;
+        trendLabel = trendPositive ? 'Above 14D MA' : 'Below 14D MA';
+      }
     }
-  }
 
-  const high52w = closes.length > 0 ? Math.max(...closes) : null;
-  const low52w = closes.length > 0 ? Math.min(...closes) : null;
-  const range52wPct =
-    current !== null && high52w !== null && low52w !== null && high52w > low52w
-      ? Math.max(0, Math.min(100, Math.round(((current - low52w) / (high52w - low52w)) * 100)))
-      : null;
+    const high52w = closes.length > 0 ? Math.max(...closes) : null;
+    const low52w = closes.length > 0 ? Math.min(...closes) : null;
+    const range52wPct =
+      current !== null && high52w !== null && low52w !== null && high52w > low52w
+        ? Math.max(0, Math.min(100, Math.round(((current - low52w) / (high52w - low52w)) * 100)))
+        : null;
 
-  const return30d =
-    current !== null && closes.length >= 31 && closes[closes.length - 31] > 0
-      ? Number(
-          (((current - closes[closes.length - 31]) / closes[closes.length - 31]) * 100).toFixed(2)
-        )
-      : null;
+    const return30d =
+      current !== null && closes.length >= 31 && closes[closes.length - 31] > 0
+        ? Number(
+            (((current - closes[closes.length - 31]) / closes[closes.length - 31]) * 100).toFixed(2)
+          )
+        : null;
 
-  const return1y =
-    current !== null && closes.length >= 2 && closes[0] > 0
-      ? Number((((current - closes[0]) / closes[0]) * 100).toFixed(2))
-      : null;
+    const return1y =
+      current !== null && closes.length >= 2 && closes[0] > 0
+        ? Number((((current - closes[0]) / closes[0]) * 100).toFixed(2))
+        : null;
 
-  const vol30d = computeAnnualizedVolatility(closes, 30);
-  const volLabel: RwaAssetTechnicals['volatility_label'] =
-    vol30d === null ? null : vol30d < 18 ? 'Low' : vol30d < 40 ? 'Moderate' : 'High';
+    const vol30d = computeAnnualizedVolatility(closes, 30);
+    const volLabel: RwaAssetTechnicals['volatility_label'] =
+      vol30d === null ? null : vol30d < 18 ? 'Low' : vol30d < 40 ? 'Moderate' : 'High';
 
-  const data: RwaAssetTechnicals = {
-    coingecko_id: coingeckoId,
-    rsi_14: rsi14,
-    rsi_signal: rsiSignal,
-    sma_50: sma50 !== null ? Number(sma50.toFixed(4)) : null,
-    sma_200: sma200 !== null ? Number(sma200.toFixed(4)) : null,
-    trend_label: trendLabel,
-    trend_positive: trendPositive,
-    high_52w: high52w,
-    low_52w: low52w,
-    range_52w_pct: range52wPct,
-    return_30d: return30d,
-    return_1y: return1y,
-    volatility_30d: vol30d,
-    volatility_label: volLabel,
-    days_available: closes.length,
-    computed_at: new Date(now).toISOString(),
-  };
-
-  cache.set(coingeckoId, { expiresAt: now + CACHE_TTL_MS, data });
-  return data;
+    return {
+      coingecko_id: coingeckoId,
+      rsi_14: rsi14,
+      rsi_signal: rsiSignal,
+      sma_50: sma50 !== null ? Number(sma50.toFixed(4)) : null,
+      sma_200: sma200 !== null ? Number(sma200.toFixed(4)) : null,
+      trend_label: trendLabel,
+      trend_positive: trendPositive,
+      high_52w: high52w,
+      low_52w: low52w,
+      range_52w_pct: range52wPct,
+      return_30d: return30d,
+      return_1y: return1y,
+      volatility_30d: vol30d,
+      volatility_label: volLabel,
+      days_available: closes.length,
+      computed_at: new Date(now).toISOString(),
+    };
+  });
 }

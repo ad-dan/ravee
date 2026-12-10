@@ -8,6 +8,7 @@ import {
   type RwaCategory,
 } from '@ravee/shared';
 import { completeJson, isLlmConfigured } from '../llm.js';
+import { getAssetsSnapshot, invalidatePulseCache } from '../store.js';
 import { supabase } from '../supabase.js';
 
 export interface BriefRunResult {
@@ -59,8 +60,8 @@ export async function runMarketBrief(force = false): Promise<BriefRunResult> {
     }
   }
 
-  const [{ data: assetRows, error: assetErr }, { data: recentNews }] = await Promise.all([
-    supabase.from('ravee_assets').select('*'),
+  const [snap, { data: recentNews }] = await Promise.all([
+    getAssetsSnapshot(),
     supabase
       .from('ravee_pulse_items')
       .select('title, summary, metrics')
@@ -69,8 +70,7 @@ export async function runMarketBrief(force = false): Promise<BriefRunResult> {
       .limit(4),
   ]);
 
-  if (assetErr) throw new Error(`Brief agent failed loading assets: ${assetErr.message}`);
-  const assets = (assetRows ?? []) as RwaAsset[];
+  const assets = snap.assets;
   if (assets.length === 0) {
     return { created: false, ran_at: ranAt };
   }
@@ -268,6 +268,7 @@ export async function runMarketBrief(force = false): Promise<BriefRunResult> {
     throw new Error(`Brief agent failed inserting pulse item: ${insertErr.message}`);
   }
 
+  invalidatePulseCache();
   console.log(`[brief] Published market brief: "${title}"`);
 
   return {

@@ -128,7 +128,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
   } = useQuery({
     queryKey: ['ravee-asset', id],
     queryFn: () => fetchAssetDetail(id),
-    staleTime: 30_000,
+    staleTime: 120_000,
   });
 
   useEffect(() => {
@@ -181,28 +181,28 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
     queryFn: () =>
       fetchAssetChart(asset?.coingecko_id ?? id, range, asset?.sparkline_7d),
     enabled: Boolean(asset),
-    staleTime: 60_000,
+    staleTime: 180_000,
   });
 
   const { data: predictions = [], isLoading: predictionsLoading } = useQuery({
     queryKey: ['ravee-predictions', canonicalId],
     queryFn: () => fetchAssetPredictions(canonicalId),
     enabled: Boolean(detail?.asset),
-    staleTime: 300_000,
+    staleTime: 600_000,
   });
 
   const { data: newsItems = [], isLoading: newsLoading } = useQuery({
     queryKey: ['ravee-asset-news', canonicalId],
     queryFn: () => fetchAssetNews(canonicalId),
     enabled: Boolean(detail?.asset),
-    staleTime: 300_000,
+    staleTime: 600_000,
   });
 
   const { data: technicals, isLoading: technicalsLoading } = useQuery({
     queryKey: ['ravee-technicals', asset?.coingecko_id ?? id],
     queryFn: () => fetchAssetTechnicals(asset?.coingecko_id ?? id),
     enabled: Boolean(asset),
-    staleTime: 300_000,
+    staleTime: 600_000,
   });
 
   const prices = chartData?.prices ?? [];
