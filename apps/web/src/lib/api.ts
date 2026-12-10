@@ -1,0 +1,233 @@
+import type { RwaAsset, RwaCategory, RwaMarketOverview } from '@ravee/shared';
+import { getSupabaseClient } from './supabase';
+
+const AGENTS_API_URL = (
+  process.env.NEXT_PUBLIC_AGENTS_API_URL ?? 'http://localhost:4000'
+).replace(/\/$/, '');
+
+export interface MarketChartResponse {
+  coingecko_id: string;
+  days: string;
+  prices: [number, number][];
+  market_caps: [number, number][];
+  total_volumes: [number, number][];
+  cached_at: string;
+}
+
+export interface AssetDetailResponse {
+  asset: RwaAsset;
+  peers: RwaAsset[];
+}
+
+async function fetchFromAgents<T>(path: string, timeoutMs = 4500): Promise<T | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${AGENTS_API_URL}${path}`, {
+      signal: controller.signal,
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function fetchOverview(): Promise<RwaMarketOverview> {
+  const fromAgents = await fetchFromAgents<RwaMarketOverview>('/api/overview');
+  if (fromAgents) return fromAgents;
+
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    throw new Error('Neither Agents API nor Supabase is configured.');
+  }
+
+  const { data, error } = await supabase
+    .from('ravee_assets')
+    .select('category, market_cap, volume_24h, dex_liquidity_usd, price_change_24h, last_synced_at');
+
+  if (error) throw new Error(error.message);
+
+  const rows = (data ?? []) as Array<{
+    category: RwaCategory;
+    market_cap: number | null;
+    volume_24h: number | null;
+    dex_liquidity_usd: number | null;
+    price_change_24h: number | null;
+    last_synced_at: string;
+  }>;
+
+  const byCategory: RwaMarketOverview['by_category'] = {
+    stocks: { count: 0, market_cap: 0, volume_24h: 0, avg_change_24h: 0 },
+    etfs: { count: 0, market_cap: 0, volume_24h: 0, avg_change_24h: 0 },
+    treasuries: { count: 0, market_cap: 0, volume_24h: 0, avg_change_24h: 0 },
+    commodities: { count: 0, market_cap: 0, volume_24h: 0, avg_change_24h: 0 },
+  };
+  const sums: Record<RwaCategory, { sum: number; n: number }> = {
+    stocks: { sum: 0, n: 0 },
+    etfs: { sum: 0, n: 0 },
+    treasuries: { sum: 0, n: 0 },
+    commodities: { sum: 0, n: 0 },
+  };
+
+  let totalMarketCap = 0;
+  let totalVolume24h = 0;
+  let totalDexLiquidity = 0;
+  let latestSyncedAt: string | null = null;
+
+  for (const row of rows) {
+    totalMarketCap += row.market_cap ?? 0;
+    totalVolume24h += row.volume_24h ?? 0;
+    totalDexLiquidity += row.dex_liquidity_usd ?? 0;
+    if (!latestSyncedAt || row.last_synced_at > latestSyncedAt) {
+      latestSyncedAt = row.last_synced_at;
+    }
+    const b = byCategory[row.category];
+    if (b) {
+      b.count += 1;
+      b.market_cap += row.market_cap ?? 0;
+      b.volume_24h += row.volume_24h ?? 0;
+      if (typeof row.price_change_24h === 'number' && Number.isFinite(row.price_change_24h)) {
+        sums[row.category].sum += row.price_change_24h;
+        sums[row.category].n += 1;
+      }
+    }
+  }
+
+  for (const cat of Object.keys(byCategory) as RwaCategory[]) {
+    const { sum, n } = sums[cat];
+    byCategory[cat].avg_change_24h = n > 0 ? Number((sum / n).toFixed(4)) : 0;
+  }
+
+  return {
+    total_assets: rows.length,
+    total_market_cap: totalMarketCap,
+    total_volume_24h: totalVolume24h,
+    total_dex_liquidity: totalDexLiquidity,
+    by_category: byCategory,
+    last_synced_at: latestSyncedAt,
+  };
+}
+
+export async function fetchAssets(params?: {
+  category?: RwaCategory | 'all';
+  search?: string;
+  sort?: string;
+  order?: 'asc' | 'desc';
+  limit?: number;
+}): Promise<RwaAsset[]> {
+  const qs = new URLSearchParams();
+  if (params?.category && params.category !== 'all') qs.set('category', params.category);
+  if (params?.search) qs.set('search', params.search);
+  if (params?.sort) qs.set('sort', params.sort);
+  if (params?.order) qs.set('order', params.order);
+  if (params?.limit) qs.set('limit', String(params.limit));
+
+  const queryStr = qs.toString();
+  const fromAgents = await fetchFromAgents<{ assets: RwaAsset[]; total: number }>(
+    `/api/assets${queryStr ? `?${queryStr}` : ''}`
+  );
+  if (fromAgents?.assets) return fromAgents.assets;
+
+  const supabase = getSupabaseClient();
+  if (!supabase) return [];
+
+  let query = supabase.from('ravee_assets').select('*');
+  if (params?.category && params.category !== 'all') {
+    query = query.eq('category', params.category);
+  }
+  if (params?.search) {
+    const safe = params.search.replace(/[(),.%*]/g, '').trim();
+    if (safe) {
+      query = query.or(
+        `symbol.ilike.%${safe}%,name.ilike.%${safe}%,issuer.ilike.%${safe}%,underlying_ticker.ilike.%${safe}%,solana_mint.ilike.%${safe}%`
+      );
+    }
+  }
+
+  const sortCol = params?.sort ?? 'market_cap';
+  const asc = params?.order === 'asc';
+  const { data, error } = await query
+    .order(sortCol, { ascending: asc, nullsFirst: false })
+    .limit(params?.limit ?? 250);
+
+  if (error) throw new Error(error.message);
+  return (data ?? []) as RwaAsset[];
+}
+
+export async function fetchAssetDetail(id: string): Promise<AssetDetailResponse | null> {
+  const fromAgents = await fetchFromAgents<AssetDetailResponse>(
+    `/api/assets/${encodeURIComponent(id)}`
+  );
+  if (fromAgents?.asset) return fromAgents;
+
+  const supabase = getSupabaseClient();
+  if (!supabase) return null;
+
+  let { data: asset } = await supabase
+    .from('ravee_assets')
+    .select('*')
+    .eq('coingecko_id', id)
+    .maybeSingle();
+
+  if (!asset) {
+    const byMint = await supabase
+      .from('ravee_assets')
+      .select('*')
+      .eq('solana_mint', id)
+      .maybeSingle();
+    asset = byMint.data;
+  }
+
+  if (!asset) return null;
+  const typed = asset as RwaAsset;
+
+  let peers: RwaAsset[] = [];
+  if (typed.underlying_ticker) {
+    const { data: peerRows } = await supabase
+      .from('ravee_assets')
+      .select('*')
+      .eq('underlying_ticker', typed.underlying_ticker)
+      .neq('coingecko_id', typed.coingecko_id)
+      .order('market_cap', { ascending: false, nullsFirst: false });
+    peers = (peerRows ?? []) as RwaAsset[];
+  }
+
+  return { asset: typed, peers };
+}
+
+export async function fetchAssetChart(
+  id: string,
+  days: '1' | '7' | '30' | '90',
+  fallbackSparkline?: number[]
+): Promise<MarketChartResponse> {
+  const fromAgents = await fetchFromAgents<MarketChartResponse>(
+    `/api/assets/${encodeURIComponent(id)}/chart?days=${days}`,
+    7500
+  );
+  if (fromAgents && Array.isArray(fromAgents.prices) && fromAgents.prices.length > 1) {
+    return fromAgents;
+  }
+
+  // Graceful fallback to stored 7d sparkline from Supabase if agents API is offline
+  const spark = Array.isArray(fallbackSparkline) ? fallbackSparkline : [];
+  const now = Date.now();
+  const spanMs = 7 * 24 * 60 * 60 * 1000;
+  const step = spark.length > 1 ? spanMs / (spark.length - 1) : 3600_000;
+  const prices: [number, number][] = spark.map((p, idx) => [
+    Math.round(now - spanMs + idx * step),
+    p,
+  ]);
+
+  return {
+    coingecko_id: id,
+    days: '7',
+    prices,
+    market_caps: [],
+    total_volumes: [],
+    cached_at: new Date(now).toISOString(),
+  };
+}

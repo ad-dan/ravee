@@ -1,0 +1,132 @@
+@import "tailwindcss";
+
+:root {
+  /* Sharp Teenage Engineering Web Palette: Pure Black, Crisp White, Solid International Orange */
+  --bg-black: #000000;
+  --bg-subtle: #0a0a0a;
+  --te-orange: #ff5500;
+  --te-orange-hover: #ff6a1f;
+  --te-white: #ffffff;
+
+  --line-grid: rgba(255, 255, 255, 0.14);
+  --line-subtle: rgba(255, 255, 255, 0.08);
+
+  --text-primary: #ffffff;
+  --text-secondary: #a8adb8;
+  --text-muted: #767b85;
+
+  --market-up: #00e676;
+  --market-down: #ff3b30;
+
+  --ease-sharp: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  background-color: var(--bg-black);
+  color: var(--text-primary);
+  font-family: var(--font-sans), -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  color-scheme: dark;
+  min-height: 100%;
+  overflow-x: hidden;
+}
+
+/* Flat solid International Orange button/block */
+.te-btn-orange {
+  background-color: var(--te-orange);
+  color: #000000;
+  transition: background-color 140ms var(--ease-sharp);
+}
+
+.te-btn-orange:hover {
+  background-color: var(--te-orange-hover);
+}
+
+/* Stark inverted white button/block */
+.te-btn-white {
+  background-color: #ffffff;
+  color: #000000;
+  transition: background-color 140ms var(--ease-sharp);
+}
+
+.te-btn-white:hover {
+  background-color: #e6e6e6;
+}
+
+/* Sharp outline control */
+.te-btn-outline {
+  background-color: #000000;
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  transition:
+    background-color 140ms var(--ease-sharp),
+    border-color 140ms var(--ease-sharp),
+    color 140ms var(--ease-sharp);
+}
+
+.te-btn-outline:hover {
+  border-color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+/* Signature Teenage Engineering dashed utility slot (inspired by TP-7 ref #2) */
+.te-dashed-slot {
+  background-color: #000000;
+  border: 1px dashed rgba(255, 255, 255, 0.32);
+  transition:
+    border-color 140ms var(--ease-sharp),
+    background-color 140ms var(--ease-sharp);
+}
+
+.te-dashed-slot:hover,
+.te-dashed-slot:focus-within {
+  border-color: #ff5500;
+  background-color: rgba(255, 255, 255, 0.02);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-pixel {
+  font-family: var(--font-pixel), monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #000000;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #ff5500;
+}
+
+::selection {
+  background: #ff5500;
+  color: #000000;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

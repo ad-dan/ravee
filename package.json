@@ -1,0 +1,12 @@
+{
+  "name": "ravee",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Ravee — One-stop Real-World Assets (RWA) platform on Solana powered by CoinGecko API",
+  "scripts": {
+    "dev:web": "pnpm --filter @ravee/web dev",
+    "dev:agents": "pnpm --filter @ravee/agents dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck"
+  }
+}

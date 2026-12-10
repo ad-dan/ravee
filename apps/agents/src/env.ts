@@ -1,0 +1,32 @@
+import 'dotenv/config';
+import { z } from 'zod';
+
+const envSchema = z.object({
+  PORT: z.coerce.number().int().positive().default(4000),
+  CORS_ORIGIN: z.string().default('*'),
+  COINGECKO_API_KEY: z.string().min(1, 'COINGECKO_API_KEY is required'),
+  COINGECKO_BASE_URL: z
+    .string()
+    .url()
+    .default('https://pro-api.coingecko.com/api/v3'),
+  SUPABASE_URL: z.string().url('SUPABASE_URL must be a valid URL'),
+  SUPABASE_SERVICE_ROLE_KEY: z
+    .string()
+    .min(1, 'SUPABASE_SERVICE_ROLE_KEY is required'),
+  SYNC_INTERVAL_MS: z.coerce.number().int().min(30_000).default(300_000),
+  CHART_CACHE_TTL_MS: z.coerce.number().int().min(5_000).default(60_000),
+  COINS_LIST_CACHE_TTL_MS: z.coerce
+    .number()
+    .int()
+    .min(60_000)
+    .default(3_600_000),
+  SYNC_ON_STARTUP: z
+    .string()
+    .optional()
+    .default('true')
+    .transform((v) => v.toLowerCase() !== 'false' && v !== '0'),
+});
+
+export type Env = z.infer<typeof envSchema>;
+
+export const env: Env = envSchema.parse(process.env);
