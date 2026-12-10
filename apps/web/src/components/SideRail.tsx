@@ -9,6 +9,7 @@ import {
   Radio,
   Briefcase,
   Search,
+  Terminal,
   Wallet,
   LogOut,
 } from 'lucide-react';
@@ -25,7 +26,7 @@ const NAV_ITEMS = [
 export function SideRail() {
   const pathname = usePathname();
   const { publicKey, connected, disconnect } = useWallet();
-  const { openWalletModal, openCommandPalette } = useUI();
+  const { openWalletModal, openCommandPalette, openCopilot } = useUI();
   const [clock, setClock] = useState<MarketClockStatus | null>(null);
 
   useEffect(() => {
@@ -90,6 +91,17 @@ export function SideRail() {
             >
               <Search className="w-[18px] h-[18px]" />
               <span className="text-[11px] font-semibold leading-none">Search</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openCopilot()}
+              title="Open Ravee Copilot (⌘J)"
+              aria-label="Open Ravee Copilot"
+              className="h-[68px] w-full bg-black text-[#FF5500] hover:bg-[#FF5500] hover:text-black flex flex-col items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer"
+            >
+              <Terminal className="w-[18px] h-[18px]" />
+              <span className="text-[11px] font-bold leading-none">Copilot</span>
             </button>
           </nav>
         </div>
@@ -209,6 +221,14 @@ export function SideRail() {
             </Link>
           );
         })}
+        <button
+          type="button"
+          onClick={() => openCopilot()}
+          className="flex-1 flex flex-col items-center justify-center gap-1 text-[#FF5500] font-semibold cursor-pointer"
+        >
+          <Terminal className="w-4 h-4" />
+          <span className="text-[11px]">Copilot</span>
+        </button>
       </nav>
     </>
   );

@@ -3,10 +3,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { Search, ArrowRight, CornerDownLeft } from 'lucide-react';
+import {
+  getAssetRouteSlug,
+  getCleanAssetDisplay,
+  groupAssetsByUnderlying,
+} from '@ravee/shared';
+import { Search, ArrowRight, CornerDownLeft, Terminal } from 'lucide-react';
 import { fetchAssets } from '@/lib/api';
 import { formatPercent, formatPrice } from '@/lib/format';
 import { AssetAvatar } from './AssetAvatar';
+import { useUI } from './Providers';
 
 interface CommandPaletteProps {
   open: boolean;
@@ -15,6 +21,7 @@ interface CommandPaletteProps {
 
 export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const router = useRouter();
+  const { openCopilot } = useUI();
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -26,6 +33,8 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     enabled: open,
   });
 
+  const groups = useMemo(() => groupAssetsByUnderlying(assets), [assets]);
+
   useEffect(() => {
     if (open) {
       setQuery('');
@@ -36,19 +45,24 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return assets.slice(0, 8);
-    return assets
-      .filter((a) => {
+    if (!q) return groups.slice(0, 8);
+    return groups
+      .filter((g) => {
+        const clean = getCleanAssetDisplay(g.primary);
         return (
-          a.symbol.toLowerCase().includes(q) ||
-          a.name.toLowerCase().includes(q) ||
-          a.issuer.toLowerCase().includes(q) ||
-          (a.underlying_ticker?.toLowerCase().includes(q) ?? false) ||
-          a.solana_mint.toLowerCase().includes(q)
+          clean.displayName.toLowerCase().includes(q) ||
+          clean.displaySymbol.toLowerCase().includes(q) ||
+          g.providers.some(
+            (p) =>
+              p.symbol.toLowerCase().includes(q) ||
+              p.name.toLowerCase().includes(q) ||
+              p.issuer.toLowerCase().includes(q) ||
+              p.solana_mint.toLowerCase().includes(q)
+          )
         );
       })
       .slice(0, 10);
-  }, [assets, query]);
+  }, [groups, query]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -69,7 +83,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         );
       } else if (e.key === 'Enter' && filtered[activeIndex]) {
         e.preventDefault();
-        router.push(`/asset/${filtered[activeIndex].coingecko_id}`);
+        router.push(`/asset/${getAssetRouteSlug(filtered[activeIndex].primary)}`);
         onClose();
       }
     };
@@ -112,16 +126,18 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
               No matching assets found.
             </div>
           ) : (
-            filtered.map((asset, idx) => {
+            filtered.map((group, idx) => {
+              const asset = group.primary;
+              const clean = getCleanAssetDisplay(asset);
               const active = idx === activeIndex;
               const up = (asset.price_change_24h ?? 0) >= 0;
               return (
                 <button
-                  key={asset.coingecko_id}
+                  key={group.key}
                   type="button"
                   onMouseEnter={() => setActiveIndex(idx)}
                   onClick={() => {
-                    router.push(`/asset/${asset.coingecko_id}`);
+                    router.push(`/asset/${getAssetRouteSlug(asset)}`);
                     onClose();
                   }}
                   className={`w-full flex items-center justify-between px-5 py-3.5 text-left transition-colors cursor-pointer ${
@@ -131,21 +147,21 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                   <div className="flex items-center gap-3 min-w-0">
                     <AssetAvatar
                       src={asset.image_url}
-                      symbol={asset.symbol}
-                      name={asset.name}
+                      symbol={clean.displaySymbol}
+                      name={clean.displayName}
                       size={28}
                     />
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-[15px] font-semibold uppercase">
-                          {asset.symbol}
+                        <span className="text-[15px] font-semibold truncate">
+                          {clean.displayName}
                         </span>
                         <span
-                          className={`text-[13px] truncate ${
+                          className={`text-[13px] uppercase shrink-0 ${
                             active ? 'text-black/70' : 'text-[#a8adb8]'
                           }`}
                         >
-                          {asset.issuer}
+                          {clean.displaySymbol}
                         </span>
                       </div>
                       <p
@@ -153,7 +169,9 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                           active ? 'text-black/60' : 'text-[#767b85]'
                         }`}
                       >
-                        {asset.name}
+                        {group.providers.length > 1
+                          ? `${group.providers.length} providers · Best via ${clean.providerShort}`
+                          : `via ${clean.providerShort}`}
                       </p>
                     </div>
                   </div>
@@ -188,11 +206,29 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           )}
         </div>
 
+        {query.trim().length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              const q = query.trim();
+              onClose();
+              openCopilot({ initialPrompt: q });
+            }}
+            className="w-full px-5 py-3 border-t border-white/[0.14] bg-black hover:bg-[#FF5500] text-[#FF5500] hover:text-black flex items-center justify-between text-[13px] font-semibold transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2 truncate">
+              <Terminal className="w-4 h-4 shrink-0" />
+              <span className="truncate">Ask Ravee Copilot: “{query.trim()}”</span>
+            </span>
+            <ArrowRight className="w-4 h-4 shrink-0" />
+          </button>
+        )}
+
         <div className="px-5 py-3 border-t border-white/[0.14] flex items-center justify-between text-[13px] text-[#767b85]">
           <span className="flex items-center gap-1.5">
-            <CornerDownLeft className="w-3.5 h-3.5 text-[#FF5500]" /> Press Enter to open
+            <CornerDownLeft className="w-3.5 h-3.5 text-[#FF5500]" /> Press Enter to open · ⌘J Copilot
           </span>
-          <span className="lowercase text-white font-semibold">ravee</span>
+          <span className="font-pixel lowercase text-white">ravee</span>
         </div>
       </div>
     </div>

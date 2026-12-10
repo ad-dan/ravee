@@ -1,4 +1,17 @@
-import type { RwaAsset, RwaCategory, RwaMarketOverview } from '@ravee/shared';
+import type {
+  CopilotCitation,
+  CopilotIntent,
+  CopilotRequest,
+  PulseKind,
+  PulseSeverity,
+  RwaAsset,
+  RwaAssetNewsItem,
+  RwaAssetTechnicals,
+  RwaCategory,
+  RwaMarketOverview,
+  RwaPredictionMarket,
+  RwaPulseItem,
+} from '@ravee/shared';
 import { getSupabaseClient } from './supabase';
 
 const AGENTS_API_URL = (
@@ -182,6 +195,26 @@ export async function fetchAssetDetail(id: string): Promise<AssetDetailResponse 
     asset = byMint.data;
   }
 
+  if (!asset) {
+    const byTicker = await supabase
+      .from('ravee_assets')
+      .select('*')
+      .ilike('underlying_ticker', id.toUpperCase())
+      .order('dex_liquidity_usd', { ascending: false, nullsFirst: false })
+      .limit(1);
+    asset = byTicker.data?.[0] ?? null;
+  }
+
+  if (!asset) {
+    const bySymbol = await supabase
+      .from('ravee_assets')
+      .select('*')
+      .ilike('symbol', id.toUpperCase())
+      .order('dex_liquidity_usd', { ascending: false, nullsFirst: false })
+      .limit(1);
+    asset = bySymbol.data?.[0] ?? null;
+  }
+
   if (!asset) return null;
   const typed = asset as RwaAsset;
 
@@ -197,6 +230,57 @@ export async function fetchAssetDetail(id: string): Promise<AssetDetailResponse 
   }
 
   return { asset: typed, peers };
+}
+
+export async function fetchAssetPredictions(id: string): Promise<RwaPredictionMarket[]> {
+  const fromAgents = await fetchFromAgents<{ predictions: RwaPredictionMarket[] }>(
+    `/api/assets/${encodeURIComponent(id)}/predictions`,
+    7000
+  );
+  return fromAgents?.predictions ?? [];
+}
+
+export interface PredictionOrderResponse {
+  transaction: string | null;
+  order: {
+    contracts: string | null;
+    costUsd: number | null;
+    payoutUsd: number | null;
+  };
+  error?: string;
+}
+
+export async function createPredictionOrder(params: {
+  ownerPubkey: string;
+  marketId: string;
+  isYes: boolean;
+  amountUsd: number;
+}): Promise<PredictionOrderResponse> {
+  const res = await fetch(`${AGENTS_API_URL}/api/predictions/order`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const json = (await res.json()) as PredictionOrderResponse;
+  if (!res.ok) {
+    throw new Error(json.error ?? `Order failed (HTTP ${res.status})`);
+  }
+  return json;
+}
+
+export async function fetchAssetNews(id: string): Promise<RwaAssetNewsItem[]> {
+  const fromAgents = await fetchFromAgents<{ news: RwaAssetNewsItem[] }>(
+    `/api/assets/${encodeURIComponent(id)}/news`,
+    7000
+  );
+  return fromAgents?.news ?? [];
+}
+
+export async function fetchAssetTechnicals(id: string): Promise<RwaAssetTechnicals | null> {
+  return fetchFromAgents<RwaAssetTechnicals>(
+    `/api/assets/${encodeURIComponent(id)}/technicals`,
+    7500
+  );
 }
 
 export async function fetchAssetChart(
@@ -230,4 +314,150 @@ export async function fetchAssetChart(
     total_volumes: [],
     cached_at: new Date(now).toISOString(),
   };
+}
+
+export async function fetchPulseItems(params?: {
+  kind?: PulseKind | 'all';
+  severity?: PulseSeverity | 'all';
+  limit?: number;
+}): Promise<RwaPulseItem[]> {
+  const qs = new URLSearchParams();
+  if (params?.kind && params.kind !== 'all') qs.set('kind', params.kind);
+  if (params?.severity && params.severity !== 'all') qs.set('severity', params.severity);
+  if (params?.limit) qs.set('limit', String(params.limit));
+
+  const queryStr = qs.toString();
+  const fromAgents = await fetchFromAgents<{ items: RwaPulseItem[]; total: number }>(
+    `/api/pulse${queryStr ? `?${queryStr}` : ''}`
+  );
+  if (fromAgents?.items) return fromAgents.items;
+
+  const supabase = getSupabaseClient();
+  if (!supabase) return [];
+
+  let query = supabase
+    .from('ravee_pulse_items')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(params?.limit ?? 60);
+
+  if (params?.kind && params.kind !== 'all') {
+    query = query.eq('kind', params.kind);
+  }
+  if (params?.severity && params.severity !== 'all') {
+    query = query.eq('severity', params.severity);
+  }
+
+  const { data, error } = await query;
+  if (error) throw new Error(error.message);
+  return (data ?? []) as RwaPulseItem[];
+}
+
+export interface CopilotStreamCallbacks {
+  onMeta?: (meta: {
+    intent: CopilotIntent;
+    model: string;
+    citations: CopilotCitation[];
+  }) => void;
+  onDelta: (text: string) => void;
+  onDone?: (payload: { generated_at: string }) => void;
+  onError?: (error: string) => void;
+}
+
+export async function streamCopilot(
+  request: CopilotRequest,
+  callbacks: CopilotStreamCallbacks,
+  signal?: AbortSignal
+): Promise<void> {
+  const res = await fetch(`${AGENTS_API_URL}/api/copilot/stream`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    },
+    body: JSON.stringify(request),
+    signal,
+  });
+
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => null);
+    const msg =
+      (errBody && typeof errBody.error === 'string' && errBody.error) ||
+      `Copilot request failed (HTTP ${res.status})`;
+    callbacks.onError?.(msg);
+    return;
+  }
+
+  if (!res.body) {
+    callbacks.onError?.('Streaming response body unavailable');
+    return;
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  const dispatchBlock = (block: string) => {
+    const lines = block.split('\n');
+    let eventName = 'message';
+    const dataLines: string[] = [];
+
+    for (const rawLine of lines) {
+      const line = rawLine.trimEnd();
+      if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+
+    if (dataLines.length === 0) return;
+    const rawData = dataLines.join('\n');
+
+    try {
+      const parsed = JSON.parse(rawData) as Record<string, unknown>;
+      if (eventName === 'meta') {
+        callbacks.onMeta?.({
+          intent: (parsed.intent as CopilotIntent) ?? 'general',
+          model: String(parsed.model ?? ''),
+          citations: Array.isArray(parsed.citations)
+            ? (parsed.citations as CopilotCitation[])
+            : [],
+        });
+      } else if (eventName === 'delta' && typeof parsed.text === 'string') {
+        callbacks.onDelta(parsed.text);
+      } else if (eventName === 'done') {
+        callbacks.onDone?.({
+          generated_at: String(parsed.generated_at ?? new Date().toISOString()),
+        });
+      } else if (eventName === 'error') {
+        callbacks.onError?.(String(parsed.error ?? 'Copilot stream error'));
+      }
+    } catch {
+      // Ignore malformed chunk
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      let sepIdx = buffer.indexOf('\n\n');
+      while (sepIdx !== -1) {
+        const block = buffer.slice(0, sepIdx);
+        buffer = buffer.slice(sepIdx + 2);
+        if (block.trim().length > 0) {
+          dispatchBlock(block);
+        }
+        sepIdx = buffer.indexOf('\n\n');
+      }
+    }
+    if (buffer.trim().length > 0) {
+      dispatchBlock(buffer);
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }

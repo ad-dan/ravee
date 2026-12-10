@@ -92,7 +92,7 @@
 **Goal:** Bring the autonomous OpenRouter/DeepSeek agents and interactive Copilot online.
 
 - **Monitoring Agents (`apps/agents` scheduled workers using OpenRouter + DeepSeek):**
-  - *RWA Market Brief Agent:* Generates periodic plain-English market digests grounded in live `ravee_assets` numbers → inserts into `ravee_pulse_items` (`kind = 'brief'`).
+  - *RWA Market Brief & News Agent:* Pulls CoinGecko's Analyst+ `/news` and `/insights` endpoints alongside live `ravee_assets` market data to generate periodic plain-English market digests and *"Why did it move?"* briefs → inserts into `ravee_pulse_items` (`kind = 'brief' | 'news'`).
   - *Spread & Liquidity Watchdog:* Detects multi-issuer price spreads (e.g. `SPYX` vs `SPYON` > threshold) and notable 24h movers/liquidity shifts → inserts into `ravee_pulse_items` (`kind = 'spread' | 'alert'`).
 - **Pulse Page (`/pulse`):**
   - Live feed of briefs and alerts powered by **Supabase Realtime** on `ravee_pulse_items`, with category/severity filters and links to affected assets.

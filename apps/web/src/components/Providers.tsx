@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ConnectionProvider, WalletProvider } from '@solana/wallet-adapter-react';
 import { PhantomWalletAdapter } from '@solana/wallet-adapter-phantom';
@@ -8,10 +8,12 @@ import { SolflareWalletAdapter } from '@solana/wallet-adapter-solflare';
 import { WatchlistProvider } from '@/hooks/useWatchlist';
 import { WalletModal } from './WalletModal';
 import { CommandPalette } from './CommandPalette';
+import { CopilotDrawer, type CopilotLaunchOptions } from './CopilotDrawer';
 
 interface UIContextValue {
   openWalletModal: () => void;
   openCommandPalette: () => void;
+  openCopilot: (opts?: CopilotLaunchOptions) => void;
 }
 
 const UIContext = createContext<UIContextValue | null>(null);
@@ -46,13 +48,30 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   const [walletModalOpen, setWalletModalOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [copilotOpen, setCopilotOpen] = useState(false);
+  const [copilotLaunch, setCopilotLaunch] = useState<CopilotLaunchOptions | null>(null);
 
-  // Global Cmd+K / Ctrl+K shortcut
+  const openCopilot = useCallback((opts?: CopilotLaunchOptions) => {
+    setCommandOpen(false);
+    if (opts) setCopilotLaunch(opts);
+    setCopilotOpen(true);
+  }, []);
+
+  const consumeCopilotLaunch = useCallback(() => {
+    setCopilotLaunch(null);
+  }, []);
+
+  // Global Cmd+K (search) and Cmd+J (Copilot) shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        setCopilotOpen(false);
         setCommandOpen((prev) => !prev);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        setCommandOpen(false);
+        setCopilotOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -63,8 +82,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
     () => ({
       openWalletModal: () => setWalletModalOpen(true),
       openCommandPalette: () => setCommandOpen(true),
+      openCopilot,
     }),
-    []
+    [openCopilot]
   );
 
   return (
@@ -81,6 +101,12 @@ export function Providers({ children }: { children: React.ReactNode }) {
               <CommandPalette
                 open={commandOpen}
                 onClose={() => setCommandOpen(false)}
+              />
+              <CopilotDrawer
+                open={copilotOpen}
+                onClose={() => setCopilotOpen(false)}
+                launchOptions={copilotLaunch}
+                onConsumeLaunchOptions={consumeCopilotLaunch}
               />
             </UIContext.Provider>
           </WatchlistProvider>

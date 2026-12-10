@@ -4,7 +4,14 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import type { RwaAsset, RwaCategory } from '@ravee/shared';
+import {
+  getAssetRouteSlug,
+  getCleanAssetDisplay,
+  groupAssetsByUnderlying,
+  type GroupedRwaAsset,
+  type RwaAsset,
+  type RwaCategory,
+} from '@ravee/shared';
 import {
   Search,
   Star,
@@ -12,7 +19,6 @@ import {
   ArrowUp,
   ArrowDown,
   ArrowUpRight,
-  ChevronDown,
   X,
 } from 'lucide-react';
 import { fetchAssets, fetchOverview } from '@/lib/api';
@@ -26,14 +32,22 @@ import { useWatchlist } from '@/hooks/useWatchlist';
 import { useUI } from './Providers';
 import { AssetAvatar } from './AssetAvatar';
 import { Sparkline } from './Sparkline';
-import { LiquidityMeter } from './LiquidityMeter';
+import { CustomSelect } from './CustomSelect';
 
-type SortKey = 'market_cap' | 'dex_liquidity_usd' | 'price_change_24h' | 'volume_24h' | 'price_usd';
+type SortKey = 'volume_24h' | 'price_change_24h' | 'price_change_7d' | 'price_usd';
+
+function getGroupVolume24h(g: GroupedRwaAsset): number {
+  if (g.providers.length > 1) {
+    return g.providers.reduce((sum, p) => sum + (p.volume_24h ?? 0), 0);
+  }
+  return g.primary.volume_24h ?? 0;
+}
 
 const CATEGORIES: RwaCategory[] = ['stocks', 'etfs', 'treasuries', 'commodities'];
 
 interface PriceGapHighlight {
   underlying: string;
+  displayName: string;
   low: RwaAsset;
   high: RwaAsset;
   savePct: number;
@@ -209,7 +223,7 @@ export function DiscoverView() {
   const [category, setCategory] = useState<RwaCategory | 'all'>('all');
   const [issuerFilter, setIssuerFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
-  const [sortBy, setSortBy] = useState<SortKey>('market_cap');
+  const [sortBy, setSortBy] = useState<SortKey>('volume_24h');
   const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc');
   const [selectedHeroId, setSelectedHeroId] = useState<string | null>(null);
   const [heroScrub, setHeroScrub] = useState<{ price: number; timestamp: number } | null>(
@@ -237,50 +251,59 @@ export function DiscoverView() {
     }
   }, [allAssets, seedIfEmpty]);
 
-  const featuredAssets = useMemo(() => {
-    if (allAssets.length === 0) return [];
-    const byLiquidity = [...allAssets].sort(
-      (a, b) =>
-        (b.market_cap ?? 0) +
-        (b.dex_liquidity_usd ?? 0) * 5 -
-        ((a.market_cap ?? 0) + (a.dex_liquidity_usd ?? 0) * 5)
-    );
-    const wanted = ['NVDA', 'SPY', 'TSLA', 'XAU', 'UST', 'AAPL', 'QQQ'];
-    const picked: RwaAsset[] = [];
+  // Unified groups across all live assets
+  const allGroups = useMemo(() => groupAssetsByUnderlying(allAssets), [allAssets]);
 
-    for (const ticker of wanted) {
+  // Curate 5 iconic assets from grouped list (auto-selecting deepest liquidity provider)
+  const featuredGroups = useMemo(() => {
+    if (allGroups.length === 0) return [];
+    const byDepth = [...allGroups].sort(
+      (a, b) =>
+        b.totalMarketCap +
+        b.totalLiquidityUsd * 5 -
+        (a.totalMarketCap + a.totalLiquidityUsd * 5)
+    );
+    const wanted = ['NVDA', 'SPY', 'TSLA', 'XAU', 'USDY', 'AAPL', 'QQQ'];
+    const picked: GroupedRwaAsset[] = [];
+
+    for (const sym of wanted) {
       if (picked.length >= 5) break;
-      const match = byLiquidity.find(
-        (a) =>
-          a.underlying_ticker?.toUpperCase() === ticker &&
-          Array.isArray(a.sparkline_7d) &&
-          a.sparkline_7d.length > 5 &&
-          !picked.some((p) => p.coingecko_id === a.coingecko_id)
-      );
+      const match = byDepth.find((g) => {
+        const clean = getCleanAssetDisplay(g.primary);
+        return (
+          clean.displaySymbol === sym &&
+          Array.isArray(g.primary.sparkline_7d) &&
+          g.primary.sparkline_7d.length > 5 &&
+          !picked.some((p) => p.key === g.key)
+        );
+      });
       if (match) picked.push(match);
     }
 
-    for (const a of byLiquidity) {
+    for (const g of byDepth) {
       if (picked.length >= 5) break;
       if (
-        Array.isArray(a.sparkline_7d) &&
-        a.sparkline_7d.length > 5 &&
-        !picked.some((p) => p.coingecko_id === a.coingecko_id)
+        Array.isArray(g.primary.sparkline_7d) &&
+        g.primary.sparkline_7d.length > 5 &&
+        !picked.some((p) => p.key === g.key)
       ) {
-        picked.push(a);
+        picked.push(g);
       }
     }
     return picked;
-  }, [allAssets]);
+  }, [allGroups]);
 
-  const heroAsset = useMemo(() => {
-    if (featuredAssets.length === 0) return allAssets[0] ?? null;
+  const heroGroup = useMemo(() => {
+    if (featuredGroups.length === 0) return allGroups[0] ?? null;
     if (selectedHeroId) {
-      const found = featuredAssets.find((a) => a.coingecko_id === selectedHeroId);
+      const found = featuredGroups.find((g) => g.primary.coingecko_id === selectedHeroId);
       if (found) return found;
     }
-    return featuredAssets[0];
-  }, [featuredAssets, allAssets, selectedHeroId]);
+    return featuredGroups[0];
+  }, [featuredGroups, allGroups, selectedHeroId]);
+
+  const heroAsset = heroGroup?.primary ?? null;
+  const heroClean = heroAsset ? getCleanAssetDisplay(heroAsset) : null;
 
   const heroDisplay = useMemo(() => {
     if (!heroAsset) return null;
@@ -320,33 +343,75 @@ export function DiscoverView() {
       .map(([name]) => name);
   }, [allAssets]);
 
-  const visibleAssets = useMemo(() => {
+  // Table rows: unified consumer view by default; switches to provider-specific tokens when a provider is chosen
+  const visibleRows = useMemo<GroupedRwaAsset[]>(() => {
     const q = search.trim().toLowerCase();
-    const list = allAssets.filter((a) => {
+    const base: GroupedRwaAsset[] =
+      issuerFilter === 'all'
+        ? allGroups
+        : allAssets.map((a) => ({
+            key: a.coingecko_id,
+            primary: a,
+            providers: [a],
+            cheaperAlternative: null,
+            totalLiquidityUsd: a.dex_liquidity_usd ?? 0,
+            totalMarketCap: a.market_cap ?? 0,
+          }));
+
+    const filtered = base.filter((row) => {
+      const a = row.primary;
       if (category !== 'all' && a.category !== category) return false;
       if (issuerFilter !== 'all' && a.issuer !== issuerFilter) return false;
       if (q) {
+        const clean = getCleanAssetDisplay(a);
         const match =
-          a.symbol.toLowerCase().includes(q) ||
-          a.name.toLowerCase().includes(q) ||
-          a.issuer.toLowerCase().includes(q) ||
-          (a.underlying_ticker?.toLowerCase().includes(q) ?? false) ||
-          a.solana_mint.toLowerCase().includes(q);
+          clean.displayName.toLowerCase().includes(q) ||
+          clean.displaySymbol.toLowerCase().includes(q) ||
+          row.providers.some(
+            (p) =>
+              p.symbol.toLowerCase().includes(q) ||
+              p.name.toLowerCase().includes(q) ||
+              p.issuer.toLowerCase().includes(q) ||
+              p.solana_mint.toLowerCase().includes(q)
+          );
         if (!match) return false;
       }
       return true;
     });
 
     const mult = sortDir === 'desc' ? -1 : 1;
-    return [...list].sort((a, b) => {
-      const av = a[sortBy];
-      const bv = b[sortBy];
+    return [...filtered].sort((a, b) => {
+      const getVal = (g: GroupedRwaAsset): number | null => {
+        if (sortBy === 'volume_24h') {
+          const v = getGroupVolume24h(g);
+          return v > 0 ? v : null;
+        }
+        return g.primary[sortBy];
+      };
+      const av = getVal(a);
+      const bv = getVal(b);
       if (av === null && bv === null) return 0;
       if (av === null) return 1;
       if (bv === null) return -1;
       return (av - bv) * mult;
     });
-  }, [allAssets, category, issuerFilter, search, sortBy, sortDir]);
+  }, [allGroups, allAssets, category, issuerFilter, search, sortBy, sortDir]);
+
+  const topGainers = useMemo(() => {
+    const positive = allGroups.filter(
+      (g) =>
+        g.primary.price_usd !== null &&
+        g.primary.price_usd > 0 &&
+        g.primary.price_change_24h !== null &&
+        g.primary.price_change_24h > 0
+    );
+    const liquid = positive.filter((g) => getGroupVolume24h(g) >= 50_000);
+    const pool = liquid.length >= 6 ? liquid : positive.filter((g) => getGroupVolume24h(g) >= 5_000);
+    const finalPool = pool.length > 0 ? pool : positive;
+    return [...finalPool]
+      .sort((a, b) => (b.primary.price_change_24h ?? 0) - (a.primary.price_change_24h ?? 0))
+      .slice(0, 12);
+  }, [allGroups]);
 
   const watchedAssets = useMemo(() => {
     const map = new Map(allAssets.map((a) => [a.coingecko_id, a]));
@@ -356,31 +421,29 @@ export function DiscoverView() {
   }, [allAssets, watchlistIds]);
 
   const priceGaps = useMemo<PriceGapHighlight[]>(() => {
-    const groups = new Map<string, RwaAsset[]>();
-    for (const a of allAssets) {
-      if (!a.underlying_ticker || !a.price_usd || a.price_usd <= 0) continue;
-      if (a.underlying_ticker === 'UST') continue;
-      const key = a.underlying_ticker.toUpperCase();
-      const arr = groups.get(key) ?? [];
-      arr.push(a);
-      groups.set(key, arr);
-    }
-
     const out: PriceGapHighlight[] = [];
-    for (const [underlying, items] of groups.entries()) {
-      if (items.length < 2) continue;
-      const sorted = [...items].sort((a, b) => (a.price_usd ?? 0) - (b.price_usd ?? 0));
+    for (const g of allGroups) {
+      if (g.providers.length < 2) continue;
+      const priced = g.providers.filter((p) => p.price_usd && p.price_usd > 0);
+      if (priced.length < 2) continue;
+      const sorted = [...priced].sort((a, b) => (a.price_usd ?? 0) - (b.price_usd ?? 0));
       const low = sorted[0];
       const high = sorted[sorted.length - 1];
       if (!low.price_usd || !high.price_usd) continue;
       const ratio = (high.price_usd - low.price_usd) / high.price_usd;
       if (ratio > 0.0005 && ratio < 0.15) {
-        out.push({ underlying, low, high, savePct: ratio * 100 });
+        const clean = getCleanAssetDisplay(low);
+        out.push({
+          underlying: clean.displaySymbol,
+          displayName: clean.displayName,
+          low,
+          high,
+          savePct: ratio * 100,
+        });
       }
     }
-
     return out.sort((a, b) => b.savePct - a.savePct).slice(0, 4);
-  }, [allAssets]);
+  }, [allGroups]);
 
   const handleSort = (col: SortKey) => {
     if (sortBy === col) {
@@ -408,42 +471,75 @@ export function DiscoverView() {
 
   return (
     <div className="w-full">
+      {/* Live Top Gainers Ticker Tape (Discover Only) */}
+      {topGainers.length > 0 && (
+        <div className="ravee-ticker-wrap h-[36px] border-b border-white/[0.14] bg-black flex items-stretch overflow-hidden">
+          <div className="px-4 sm:px-5 border-r border-white/[0.14] bg-[#0A0A0A] flex items-center gap-2 shrink-0 z-10">
+            <span className="w-1.5 h-1.5 bg-[#00E676] animate-pulse" />
+            <span className="font-pixel text-[11px] text-white tracking-wide whitespace-nowrap">
+              TOP GAINERS
+            </span>
+          </div>
+
+          <div className="flex-1 overflow-hidden flex items-center">
+            <div className="ravee-ticker-track">
+              {[...topGainers, ...topGainers].map((g, idx) => {
+                const clean = getCleanAssetDisplay(g.primary);
+                const ticker = clean.displaySymbol === 'XAU' ? 'GOLD' : clean.displaySymbol;
+                return (
+                  <Link
+                    key={`${g.key}-${idx}`}
+                    href={`/asset/${getAssetRouteSlug(g.primary)}`}
+                    className="h-[36px] px-4 border-r border-white/[0.1] inline-flex items-center gap-2.5 text-[12px] tabular-nums hover:bg-white/[0.06] transition-colors group shrink-0"
+                  >
+                    <span className="font-semibold text-white group-hover:text-[#FF5500] transition-colors uppercase">
+                      {ticker}
+                    </span>
+                    <span className="text-[#a8adb8]">
+                      {formatPrice(g.primary.price_usd)}
+                    </span>
+                    <span className="font-semibold text-[#00E676]">
+                      {formatPercent(g.primary.price_change_24h)}
+                    </span>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Top Architectural Market Strip */}
       <div className="border-b border-white/[0.14] px-5 sm:px-8 h-auto lg:h-[72px] py-3 lg:py-0 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex items-center gap-6 flex-wrap tabular-nums text-[13px]">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 bg-[#00E676]" />
-            <span className="text-[#767b85]">Market cap</span>
-            <span className="text-white font-semibold">
-              {overviewLoading ? '...' : formatCompactUsd(overview?.total_market_cap)}
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-[#767b85]">24h vol</span>
+            <span className="text-[#767b85]">24h volume</span>
             <span className="text-white font-semibold">
               {overviewLoading ? '...' : formatCompactUsd(overview?.total_volume_24h)}
             </span>
           </div>
           <div className="hidden sm:flex items-center gap-2">
-            <span className="text-[#767b85]">Depth</span>
+            <span className="text-[#767b85]">Live markets</span>
             <span className="text-[#FF5500] font-semibold">
-              {overviewLoading ? '...' : formatCompactUsd(overview?.total_dex_liquidity)}
+              {allGroups.length > 0 ? `${allGroups.length} · 24/7` : '24/7'}
             </span>
           </div>
         </div>
 
-        {/* Iconic Channel Switcher + TP-7 Style Dashed Search Slot */}
+        {/* Iconic Channel Switcher + Dashed Search Slot */}
         <div className="flex items-center gap-2 flex-wrap">
           <div className="inline-flex items-center border border-white/[0.18] divide-x divide-white/[0.18]">
-            {featuredAssets.map((a) => {
-              const active = heroAsset?.coingecko_id === a.coingecko_id;
-              const label = a.underlying_ticker ?? a.symbol.toUpperCase();
+            {featuredGroups.map((g) => {
+              const active = heroAsset?.coingecko_id === g.primary.coingecko_id;
+              const clean = getCleanAssetDisplay(g.primary);
+              const label = clean.displaySymbol === 'XAU' ? 'GOLD' : clean.displaySymbol;
               return (
                 <button
-                  key={a.coingecko_id}
+                  key={g.key}
                   type="button"
                   onClick={() => {
-                    setSelectedHeroId(a.coingecko_id);
+                    setSelectedHeroId(g.primary.coingecko_id);
                     setHeroScrub(null);
                   }}
                   className={`px-3.5 py-1.5 text-[13px] font-semibold transition-colors cursor-pointer ${
@@ -474,30 +570,37 @@ export function DiscoverView() {
       <section className="grid grid-cols-1 lg:grid-cols-12 border-b border-white/[0.14]">
         {/* Left: Pure Black Live Hero Stage */}
         <div className="lg:col-span-8 flex flex-col justify-between p-5 sm:p-8">
-          {heroAsset && heroDisplay ? (
+          {heroAsset && heroClean && heroDisplay ? (
             <>
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 mb-8">
-                <div className="flex items-center gap-3.5 min-w-0">
+                <Link
+                  href={`/asset/${getAssetRouteSlug(heroAsset)}`}
+                  className="flex items-center gap-3.5 min-w-0 group"
+                >
                   <AssetAvatar
                     src={heroAsset.image_url}
-                    symbol={heroAsset.symbol}
-                    name={heroAsset.name}
+                    symbol={heroClean.displaySymbol}
+                    name={heroClean.displayName}
                     size={44}
                   />
                   <div className="min-w-0">
                     <div className="flex items-baseline gap-2.5 flex-wrap">
-                      <h1 className="font-pixel text-[24px] sm:text-[30px] tracking-[-0.02em] leading-[1.1] text-white">
-                        {heroAsset.name}
+                      <h1 className="font-pixel text-[24px] sm:text-[30px] tracking-[-0.02em] leading-[1.1] text-white group-hover:text-[#FF5500] transition-colors">
+                        {heroClean.displayName}
                       </h1>
                       <span className="text-[15px] font-medium text-[#767b85] uppercase">
-                        {heroAsset.symbol}
+                        {heroClean.displaySymbol}
                       </span>
                     </div>
                     <p className="text-[14px] text-[#a8adb8] mt-1">
-                      {heroAsset.issuer} · {CATEGORY_META[heroAsset.category].label}
+                      {CATEGORY_META[heroAsset.category].label} · Best liquidity via{' '}
+                      {heroClean.providerShort}
+                      {heroGroup && heroGroup.providers.length > 1
+                        ? ` (${heroGroup.providers.length} providers)`
+                        : ''}
                     </p>
                   </div>
-                </div>
+                </Link>
 
                 <div className="sm:text-right tabular-nums shrink-0">
                   <div className="font-pixel text-[36px] sm:text-[46px] tracking-[-0.03em] leading-none text-white">
@@ -525,24 +628,34 @@ export function DiscoverView() {
 
               {/* Sharp Bottom Action Bar */}
               <div className="mt-8 pt-6 border-t border-white/[0.14] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-center gap-6 flex-wrap">
-                  <div className="flex items-center gap-2.5">
-                    <span className="text-[13px] text-[#767b85]">Depth</span>
-                    <LiquidityMeter liquidityUsd={heroAsset.dex_liquidity_usd} segments={10} />
+                <div className="flex items-center gap-6 flex-wrap tabular-nums text-[13px]">
+                  <div className="text-[#767b85]">
+                    24h vol{' '}
+                    <span className="text-white font-semibold ml-1">
+                      {formatCompactUsd(
+                        heroGroup ? getGroupVolume24h(heroGroup) : heroAsset.volume_24h
+                      )}
+                    </span>
                   </div>
-                  <div className="text-[13px] text-[#767b85] tabular-nums">
-                    Market cap{' '}
-                    <span className="text-white font-semibold">
-                      {formatCompactUsd(heroAsset.market_cap)}
+                  <div className="text-[#767b85]">
+                    Today{' '}
+                    <span
+                      className={`font-semibold ml-1 ${
+                        (heroAsset.price_change_24h ?? 0) >= 0
+                          ? 'text-[#00E676]'
+                          : 'text-[#FF3B30]'
+                      }`}
+                    >
+                      {formatPercent(heroAsset.price_change_24h)}
                     </span>
                   </div>
                 </div>
 
                 <Link
-                  href={`/asset/${heroAsset.coingecko_id}`}
+                  href={`/asset/${getAssetRouteSlug(heroAsset)}`}
                   className="te-btn-orange inline-flex items-center justify-center gap-2 px-6 py-3 text-[14px] font-bold shrink-0"
                 >
-                  <span>Open &amp; buy {heroAsset.symbol.toUpperCase()}</span>
+                  <span>Trade {heroClean.displaySymbol}</span>
                   <ArrowUpRight className="w-4 h-4" />
                 </Link>
               </div>
@@ -575,19 +688,20 @@ export function DiscoverView() {
                 </div>
               ) : (
                 watchedAssets.slice(0, 5).map((asset) => {
+                  const clean = getCleanAssetDisplay(asset);
                   const up = (asset.price_change_24h ?? 0) >= 0;
                   return (
                     <Link
                       key={asset.coingecko_id}
-                      href={`/asset/${asset.coingecko_id}`}
+                      href={`/asset/${getAssetRouteSlug(asset)}`}
                       className="px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.05] transition-colors group"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="text-[15px] font-semibold text-white uppercase group-hover:text-[#FF5500] transition-colors">
-                          {asset.symbol}
+                        <div className="text-[15px] font-semibold text-white group-hover:text-[#FF5500] transition-colors truncate">
+                          {clean.displayName}
                         </div>
                         <div className="text-[13px] text-[#767b85] truncate">
-                          {asset.issuer}
+                          {clean.displaySymbol} · via {clean.providerShort}
                         </div>
                       </div>
 
@@ -629,31 +743,38 @@ export function DiscoverView() {
               </div>
 
               <div className="divide-y divide-white/[0.08]">
-                {priceGaps.slice(0, 3).map((gap) => (
-                  <Link
-                    key={gap.underlying}
-                    href={`/asset/${gap.low.coingecko_id}`}
-                    className="block px-5 py-3.5 hover:bg-white/[0.05] transition-colors group"
-                  >
-                    <div className="flex items-center justify-between mb-0.5">
-                      <span className="text-[15px] font-semibold text-white group-hover:text-[#FF5500] transition-colors">
-                        {gap.underlying}
-                      </span>
-                      <span className="text-[13px] font-bold text-[#FF5500] tabular-nums">
-                        Save {gap.savePct.toFixed(2)}%
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between text-[13px] text-[#a8adb8] tabular-nums">
-                      <span>
-                        {gap.low.symbol.toUpperCase()} {formatPrice(gap.low.price_usd)}
-                      </span>
-                      <span className="text-white/25">vs</span>
-                      <span>
-                        {gap.high.symbol.toUpperCase()} {formatPrice(gap.high.price_usd)}
-                      </span>
-                    </div>
-                  </Link>
-                ))}
+                {priceGaps.slice(0, 3).map((gap) => {
+                  const lowClean = getCleanAssetDisplay(gap.low);
+                  const highClean = getCleanAssetDisplay(gap.high);
+                  return (
+                    <Link
+                      key={gap.underlying}
+                      href={`/asset/${getAssetRouteSlug(gap.low)}?provider=${encodeURIComponent(gap.low.coingecko_id)}`}
+                      className="block px-5 py-3.5 hover:bg-white/[0.05] transition-colors group"
+                    >
+                      <div className="flex items-center justify-between mb-0.5">
+                        <span className="text-[15px] font-semibold text-white group-hover:text-[#FF5500] transition-colors">
+                          {gap.displayName}{' '}
+                          <span className="text-[#767b85] font-normal">
+                            {gap.underlying}
+                          </span>
+                        </span>
+                        <span className="text-[13px] font-bold text-[#FF5500] tabular-nums">
+                          Save {gap.savePct.toFixed(2)}%
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[13px] text-[#a8adb8] tabular-nums">
+                        <span>
+                          {lowClean.providerShort} {formatPrice(gap.low.price_usd)}
+                        </span>
+                        <span className="text-white/25">vs</span>
+                        <span>
+                          {highClean.providerShort} {formatPrice(gap.high.price_usd)}
+                        </span>
+                      </div>
+                    </Link>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -662,16 +783,19 @@ export function DiscoverView() {
 
       {/* Full Markets Architectural Grid */}
       <section>
-        {/* Sharp Connected Category Strip + Dashed Filter + Provider Select */}
-        <div className="border-b border-white/[0.14] flex flex-col lg:flex-row lg:items-stretch justify-between">
-          <div className="flex items-stretch overflow-x-auto divide-x divide-white/[0.14] border-b lg:border-b-0 lg:border-r border-white/[0.14]">
+        {/* Sharp Connected Category Strip + Grouped Toggle + Dashed Filter + Provider Select */}
+        <div className="border-b border-white/[0.14] flex flex-col xl:flex-row xl:items-stretch justify-between">
+          <div className="flex items-stretch overflow-x-auto divide-x divide-white/[0.14] border-b xl:border-b-0 xl:border-r border-white/[0.14]">
             {(['all', ...CATEGORIES] as const).map((cat) => {
               const active = category === cat;
               const label = cat === 'all' ? 'All markets' : CATEGORY_META[cat].label;
               const count =
-                cat === 'all'
-                  ? overview?.total_assets
-                  : overview?.by_category[cat]?.count;
+                issuerFilter === 'all'
+                  ? allGroups.filter((g) => cat === 'all' || g.primary.category === cat).length
+                  : allAssets.filter(
+                      (a) =>
+                        a.issuer === issuerFilter && (cat === 'all' || a.category === cat)
+                    ).length;
 
               return (
                 <button
@@ -699,15 +823,65 @@ export function DiscoverView() {
             })}
           </div>
 
-          <div className="flex items-center gap-3 px-5 py-3">
-            <div className="relative flex-1 sm:w-56">
+          <div className="flex items-center gap-2.5 px-5 py-3 flex-wrap">
+            {/* Quick Discovery Sort Strip: Most Active / Gainers / Losers */}
+            <div
+              role="group"
+              aria-label="Quick sort"
+              className="inline-flex border border-white/[0.2] divide-x divide-white/[0.2]"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setSortBy('volume_24h');
+                  setSortDir('desc');
+                }}
+                className={`px-3 py-1.5 text-[12px] font-semibold cursor-pointer transition-colors ${
+                  sortBy === 'volume_24h' && sortDir === 'desc'
+                    ? 'bg-[#FF5500] text-black'
+                    : 'bg-black text-[#a8adb8] hover:text-white'
+                }`}
+              >
+                Most active
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSortBy('price_change_24h');
+                  setSortDir('desc');
+                }}
+                className={`px-3 py-1.5 text-[12px] font-semibold cursor-pointer transition-colors ${
+                  sortBy === 'price_change_24h' && sortDir === 'desc'
+                    ? 'bg-[#00E676] text-black'
+                    : 'bg-black text-[#a8adb8] hover:text-white'
+                }`}
+              >
+                Gainers
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSortBy('price_change_24h');
+                  setSortDir('asc');
+                }}
+                className={`px-3 py-1.5 text-[12px] font-semibold cursor-pointer transition-colors ${
+                  sortBy === 'price_change_24h' && sortDir === 'asc'
+                    ? 'bg-[#FF3B30] text-black'
+                    : 'bg-black text-[#a8adb8] hover:text-white'
+                }`}
+              >
+                Losers
+              </button>
+            </div>
+
+            <div className="relative flex-1 sm:w-52">
               <Search className="w-3.5 h-3.5 text-[#767b85] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Filter by name or ticker"
-                className="w-full pl-9 pr-8 py-1.5 rounded-full te-dashed-slot text-[13px] text-white placeholder:text-[#767b85] focus:outline-none"
+                className="w-full pl-9 pr-8 py-1.5 te-dashed-slot text-[13px] text-white placeholder:text-[#767b85] focus:outline-none"
               />
               {search && (
                 <button
@@ -721,25 +895,15 @@ export function DiscoverView() {
               )}
             </div>
 
-            <div className="relative">
-              <select
-                value={issuerFilter}
-                onChange={(e) => setIssuerFilter(e.target.value)}
-                aria-label="Filter by provider"
-                className="appearance-none bg-black border border-white/[0.22] hover:border-white pl-3.5 pr-8 py-1.5 text-[13px] text-white focus:outline-none focus:border-[#FF5500] cursor-pointer"
-                style={{ WebkitAppearance: 'none', MozAppearance: 'none' }}
-              >
-                <option value="all" className="bg-black text-white">
-                  All providers
-                </option>
-                {issuers.map((iss) => (
-                  <option key={iss} value={iss} className="bg-black text-white">
-                    {iss}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="w-3.5 h-3.5 text-[#a8adb8] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            </div>
+            <CustomSelect
+              value={issuerFilter}
+              onChange={setIssuerFilter}
+              ariaLabel="Filter by provider"
+              options={[
+                { value: 'all', label: 'All providers' },
+                ...issuers.map((iss) => ({ value: iss, label: iss })),
+              ]}
+            />
           </div>
         </div>
 
@@ -747,14 +911,14 @@ export function DiscoverView() {
         <div className="overflow-x-auto">
           <table className="w-full border-collapse">
             <thead>
-              <tr className="border-b border-white/[0.14] text-[13px] text-[#767b85]">
+              <tr className="border-b border-white/[0.14] text-[12px] uppercase tracking-[0.04em] text-[#767b85]">
                 <th className="py-3.5 pl-5 pr-2 text-left font-medium w-10" aria-label="Watchlist" />
                 <th className="py-3.5 px-3 text-left font-medium">Asset</th>
                 <th className="py-3.5 px-3 text-right font-medium">
                   <button
                     type="button"
                     onClick={() => handleSort('price_usd')}
-                    className={`inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                    className={`inline-flex items-center gap-1 uppercase transition-colors cursor-pointer ${
                       sortBy === 'price_usd' ? 'text-[#FF5500]' : 'hover:text-white'
                     }`}
                   >
@@ -766,56 +930,56 @@ export function DiscoverView() {
                   <button
                     type="button"
                     onClick={() => handleSort('price_change_24h')}
-                    className={`inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                    className={`inline-flex items-center gap-1 uppercase transition-colors cursor-pointer ${
                       sortBy === 'price_change_24h' ? 'text-[#FF5500]' : 'hover:text-white'
                     }`}
                   >
-                    Today
+                    24h
                     {renderSortIcon('price_change_24h')}
                   </button>
-                </th>
-                <th className="py-3.5 px-3 text-right font-medium hidden md:table-cell">
-                  Last 7 days
                 </th>
                 <th className="py-3.5 px-3 text-right font-medium hidden sm:table-cell">
                   <button
                     type="button"
-                    onClick={() => handleSort('dex_liquidity_usd')}
-                    title="How much can be traded right now with minimal price impact"
-                    className={`inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                      sortBy === 'dex_liquidity_usd' ? 'text-[#FF5500]' : 'hover:text-white'
+                    onClick={() => handleSort('price_change_7d')}
+                    className={`inline-flex items-center gap-1 uppercase transition-colors cursor-pointer ${
+                      sortBy === 'price_change_7d' ? 'text-[#FF5500]' : 'hover:text-white'
                     }`}
                   >
-                    Market depth
-                    {renderSortIcon('dex_liquidity_usd')}
+                    7D
+                    {renderSortIcon('price_change_7d')}
                   </button>
                 </th>
-                <th className="py-3.5 pl-3 pr-6 text-right font-medium hidden xl:table-cell">
+                <th className="py-3.5 px-3 text-right font-medium hidden md:table-cell">
+                  Trend
+                </th>
+                <th className="py-3.5 px-3 text-right font-medium">
                   <button
                     type="button"
-                    onClick={() => handleSort('market_cap')}
-                    className={`inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                      sortBy === 'market_cap' ? 'text-[#FF5500]' : 'hover:text-white'
+                    onClick={() => handleSort('volume_24h')}
+                    className={`inline-flex items-center gap-1 uppercase transition-colors cursor-pointer ${
+                      sortBy === 'volume_24h' ? 'text-[#FF5500]' : 'hover:text-white'
                     }`}
                   >
-                    Market cap
-                    {renderSortIcon('market_cap')}
+                    24h Vol
+                    {renderSortIcon('volume_24h')}
                   </button>
                 </th>
+                <th className="py-3.5 pl-3 pr-5 text-right font-medium hidden lg:table-cell w-24" aria-label="Action" />
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.08]">
               {assetsLoading ? (
                 Array.from({ length: 8 }).map((_, i) => (
                   <tr key={i}>
-                    <td colSpan={7} className="py-4 px-5">
+                    <td colSpan={8} className="py-4 px-5">
                       <div className="h-8 bg-white/[0.04] animate-pulse" />
                     </td>
                   </tr>
                 ))
-              ) : visibleAssets.length === 0 ? (
+              ) : visibleRows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-16 text-center">
+                  <td colSpan={8} className="py-16 text-center">
                     <p className="text-[15px] text-[#a8adb8] mb-4">
                       No assets match your current filter.
                     </p>
@@ -829,15 +993,20 @@ export function DiscoverView() {
                   </td>
                 </tr>
               ) : (
-                visibleAssets.map((asset) => {
-                  const up = (asset.price_change_24h ?? 0) >= 0;
+                visibleRows.map((row) => {
+                  const asset = row.primary;
+                  const clean = getCleanAssetDisplay(asset);
+                  const up24 = (asset.price_change_24h ?? 0) >= 0;
+                  const up7d = (asset.price_change_7d ?? asset.price_change_24h ?? 0) >= 0;
                   const watched = isWatched(asset.coingecko_id);
+                  const totalVol = getGroupVolume24h(row);
+                  const catLabel = CATEGORY_META[asset.category].label;
 
                   return (
                     <tr
-                      key={asset.coingecko_id}
-                      onClick={() => router.push(`/asset/${asset.coingecko_id}`)}
-                      className="group hover:bg-white/[0.05] transition-colors duration-150 cursor-pointer"
+                      key={row.key}
+                      onClick={() => router.push(`/asset/${getAssetRouteSlug(asset)}`)}
+                      className="group hover:bg-white/[0.04] transition-colors duration-150 cursor-pointer"
                     >
                       <td
                         className="py-3.5 pl-5 pr-2 align-middle"
@@ -848,8 +1017,8 @@ export function DiscoverView() {
                           onClick={() => toggleWatch(asset.coingecko_id)}
                           aria-label={
                             watched
-                              ? `Remove ${asset.symbol} from watchlist`
-                              : `Add ${asset.symbol} to watchlist`
+                              ? `Remove ${clean.displayName} from watchlist`
+                              : `Add ${clean.displayName} to watchlist`
                           }
                           className="p-1 text-[#767b85] hover:text-[#FF5500] transition-colors cursor-pointer"
                         >
@@ -865,56 +1034,80 @@ export function DiscoverView() {
                         <div className="flex items-center gap-3 min-w-0">
                           <AssetAvatar
                             src={asset.image_url}
-                            symbol={asset.symbol}
-                            name={asset.name}
-                            size={32}
+                            symbol={clean.displaySymbol}
+                            name={clean.displayName}
+                            size={34}
                           />
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
-                              <span className="text-[15px] font-semibold text-white uppercase group-hover:text-[#FF5500] transition-colors">
-                                {asset.symbol}
+                              <span className="text-[15px] font-semibold text-white group-hover:text-[#FF5500] transition-colors truncate max-w-[200px] sm:max-w-[280px]">
+                                {clean.displayName}
                               </span>
-                              <span className="text-[13px] text-[#a8adb8] truncate max-w-[140px]">
-                                {asset.issuer}
+                              <span className="text-[12px] font-semibold text-[#767b85] uppercase shrink-0">
+                                {clean.displaySymbol}
                               </span>
                             </div>
-                            <p className="text-[13px] text-[#767b85] truncate max-w-[220px] sm:max-w-[280px]">
-                              {asset.name}
-                            </p>
+                            <div className="flex items-center gap-2 text-[12px] text-[#5c616c] mt-0.5">
+                              <span>{catLabel}</span>
+                              {row.cheaperAlternative && row.cheaperAlternative.savePct >= 0.25 && (
+                                <span className="text-[#FF5500] font-medium">
+                                  · Save {row.cheaperAlternative.savePct.toFixed(1)}%
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
                       </td>
 
-                      <td className="py-3.5 px-3 text-right align-middle tabular-nums text-[15px] font-medium text-white">
+                      <td className="py-3.5 px-3 text-right align-middle tabular-nums text-[15px] font-semibold text-white">
                         {formatPrice(asset.price_usd)}
                       </td>
 
+                      <td className="py-3.5 px-3 text-right align-middle tabular-nums">
+                        {asset.price_change_24h === null ? (
+                          <span className="text-[13px] text-[#767b85]">—</span>
+                        ) : (
+                          <span
+                            className={`inline-block min-w-[74px] text-center px-2 py-1 text-[13px] font-semibold border ${
+                              up24
+                                ? 'bg-[#00E676]/10 border-[#00E676]/35 text-[#00E676]'
+                                : 'bg-[#FF3B30]/10 border-[#FF3B30]/35 text-[#FF3B30]'
+                            }`}
+                          >
+                            {formatPercent(asset.price_change_24h)}
+                          </span>
+                        )}
+                      </td>
+
                       <td
-                        className={`py-3.5 px-3 text-right align-middle tabular-nums text-[15px] font-semibold ${
-                          asset.price_change_24h === null
+                        className={`py-3.5 px-3 text-right align-middle tabular-nums text-[13px] font-semibold hidden sm:table-cell ${
+                          asset.price_change_7d === null
                             ? 'text-[#767b85]'
-                            : up
+                            : up7d
                               ? 'text-[#00E676]'
                               : 'text-[#FF3B30]'
                         }`}
                       >
-                        {formatPercent(asset.price_change_24h)}
+                        {asset.price_change_7d === null
+                          ? '—'
+                          : formatPercent(asset.price_change_7d)}
                       </td>
 
                       <td className="py-3.5 px-3 text-right align-middle hidden md:table-cell">
                         <div className="inline-flex justify-end">
-                          <Sparkline data={asset.sparkline_7d} positive={up} />
+                          <Sparkline data={asset.sparkline_7d} positive={up7d} />
                         </div>
                       </td>
 
-                      <td className="py-3.5 px-3 text-right align-middle hidden sm:table-cell">
-                        <div className="inline-flex justify-end">
-                          <LiquidityMeter liquidityUsd={asset.dex_liquidity_usd} />
-                        </div>
+                      <td className="py-3.5 px-3 text-right align-middle tabular-nums text-[14px] font-medium text-[#d2d6de]">
+                        {totalVol > 0 ? formatCompactUsd(totalVol) : '—'}
                       </td>
 
-                      <td className="py-3.5 pl-3 pr-6 text-right align-middle tabular-nums text-[15px] text-[#a8adb8] hidden xl:table-cell">
-                        {formatCompactUsd(asset.market_cap)}
+                      <td className="py-3.5 pl-3 pr-5 text-right align-middle hidden lg:table-cell">
+                        <span className="inline-flex items-center gap-1 px-3 py-1.5 text-[12px] font-semibold border border-white/[0.16] text-[#a8adb8] group-hover:bg-[#FF5500] group-hover:border-[#FF5500] group-hover:text-black transition-colors">
+                          Trade
+                          <ArrowUpRight className="w-3 h-3" />
+                        </span>
                       </td>
                     </tr>
                   );

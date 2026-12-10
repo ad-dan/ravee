@@ -27,6 +27,7 @@ export interface RwaAsset {
 
 export type PulseKind = 'brief' | 'alert' | 'spread' | 'news';
 export type PulseSeverity = 'info' | 'notable' | 'high';
+export type PulseSentiment = 'bullish' | 'bearish' | 'neutral';
 
 export interface RwaPulseItem {
   id: string;
@@ -52,10 +53,35 @@ export interface CopilotMessage {
   content: string;
 }
 
+export interface CopilotPortfolioHolding {
+  coingecko_id: string;
+  symbol: string;
+  name: string;
+  category: RwaCategory;
+  balance: number;
+  value_usd: number;
+}
+
+export type CopilotIntent =
+  | 'asset_compare'
+  | 'spread_scan'
+  | 'market_recap'
+  | 'portfolio_check'
+  | 'news_impact'
+  | 'general';
+
+export interface CopilotRequest {
+  messages: CopilotMessage[];
+  activeAssetId?: string;
+  pulseItemId?: string;
+  portfolio?: CopilotPortfolioHolding[];
+}
+
 export interface CopilotCitation {
   coingecko_id: string;
   symbol: string;
   name: string;
+  issuer?: string;
   price_usd: number | null;
   price_change_24h: number | null;
   dex_liquidity_usd: number | null;
@@ -64,7 +90,48 @@ export interface CopilotCitation {
 export interface CopilotResponse {
   reply: string;
   citations: CopilotCitation[];
+  intent?: CopilotIntent;
   generated_at: string;
+}
+
+export interface RwaPredictionMarket {
+  event_id: string;
+  market_id: string;
+  title: string;
+  outcome_label: string | null;
+  yes_pct: number;
+  no_pct: number;
+  volume_usd: number;
+  venue: string;
+  url: string;
+  match_type: 'direct' | 'macro';
+}
+
+export interface RwaAssetNewsItem {
+  id: string;
+  title: string;
+  url: string;
+  source: string;
+  published_at: string;
+}
+
+export interface RwaAssetTechnicals {
+  coingecko_id: string;
+  rsi_14: number | null;
+  rsi_signal: 'Oversold' | 'Neutral' | 'Overbought' | null;
+  sma_50: number | null;
+  sma_200: number | null;
+  trend_label: string | null;
+  trend_positive: boolean | null;
+  high_52w: number | null;
+  low_52w: number | null;
+  range_52w_pct: number | null;
+  return_30d: number | null;
+  return_1y: number | null;
+  volatility_30d: number | null;
+  volatility_label: 'Low' | 'Moderate' | 'High' | null;
+  days_available: number;
+  computed_at: string;
 }
 
 export interface RwaMarketOverview {

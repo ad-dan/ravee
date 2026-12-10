@@ -6,7 +6,12 @@ import { useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { useConnection, useWallet } from '@solana/wallet-adapter-react';
 import { PublicKey } from '@solana/web3.js';
-import type { RwaAsset, RwaCategory } from '@ravee/shared';
+import {
+  getAssetRouteSlug,
+  getCleanAssetDisplay,
+  type RwaAsset,
+  type RwaCategory,
+} from '@ravee/shared';
 import { Wallet, Search, Star, X, ArrowUpRight } from 'lucide-react';
 import { fetchAssets } from '@/lib/api';
 import {
@@ -354,25 +359,28 @@ export function PortfolioView() {
                 </div>
               ) : (
                 watchedAssets.map((a) => {
+                  const clean = getCleanAssetDisplay(a);
                   const up = (a.price_change_24h ?? 0) >= 0;
                   return (
                     <Link
                       key={a.coingecko_id}
-                      href={`/asset/${a.coingecko_id}`}
+                      href={`/asset/${getAssetRouteSlug(a)}`}
                       className="px-6 py-4 flex items-center justify-between hover:bg-white/[0.05] transition-colors"
                     >
                       <div className="flex items-center gap-3">
                         <AssetAvatar
                           src={a.image_url}
-                          symbol={a.symbol}
-                          name={a.name}
+                          symbol={clean.displaySymbol}
+                          name={clean.displayName}
                           size={30}
                         />
                         <div>
-                          <div className="text-[15px] font-semibold uppercase text-white">
-                            {a.symbol}
+                          <div className="text-[15px] font-semibold text-white">
+                            {clean.displayName}
                           </div>
-                          <div className="text-[13px] text-[#767b85]">{a.issuer}</div>
+                          <div className="text-[13px] text-[#767b85]">
+                            {clean.displaySymbol} · via {clean.providerShort}
+                          </div>
                         </div>
                       </div>
                       <div className="text-right tabular-nums">
@@ -497,27 +505,28 @@ export function PortfolioView() {
                   </thead>
                   <tbody className="divide-y divide-white/[0.08]">
                     {holdings.map(({ asset, balance, valueUsd }) => {
+                      const clean = getCleanAssetDisplay(asset);
                       const up = (asset.price_change_24h ?? 0) >= 0;
                       return (
                         <tr
                           key={asset.coingecko_id}
-                          onClick={() => router.push(`/asset/${asset.coingecko_id}`)}
+                          onClick={() => router.push(`/asset/${getAssetRouteSlug(asset)}`)}
                           className="hover:bg-white/[0.05] transition-colors cursor-pointer"
                         >
                           <td className="py-4 px-5 sm:px-8">
                             <div className="flex items-center gap-3">
                               <AssetAvatar
                                 src={asset.image_url}
-                                symbol={asset.symbol}
-                                name={asset.name}
+                                symbol={clean.displaySymbol}
+                                name={clean.displayName}
                                 size={32}
                               />
                               <div>
-                                <div className="text-[15px] font-semibold uppercase text-white">
-                                  {asset.symbol}
+                                <div className="text-[15px] font-semibold text-white">
+                                  {clean.displayName}
                                 </div>
                                 <div className="text-[13px] text-[#767b85]">
-                                  {asset.issuer}
+                                  {clean.displaySymbol} · via {clean.providerShort}
                                 </div>
                               </div>
                             </div>

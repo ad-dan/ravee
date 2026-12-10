@@ -121,6 +121,25 @@ body {
   color: #000000;
 }
 
+@keyframes ravee-ticker {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.ravee-ticker-track {
+  display: flex;
+  width: max-content;
+  animation: ravee-ticker 38s linear infinite;
+}
+
+.ravee-ticker-wrap:hover .ravee-ticker-track {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

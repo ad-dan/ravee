@@ -1,15 +1,28 @@
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
+import { streamSSE } from 'hono/streaming';
+import { z } from 'zod';
 import type {
+  PulseKind,
+  PulseSeverity,
   RwaAsset,
   RwaCategory,
   RwaMarketOverview,
+  RwaPulseItem,
 } from '@ravee/shared';
 import { env } from './env.js';
 import { fetchCoinMarketChart } from './coingecko.js';
+import { createPredictionOrder, fetchRelatedPredictions } from './predictions.js';
+import { fetchRelatedNews } from './asset-news.js';
+import { computeAssetTechnicals } from './technicals.js';
 import { supabase } from './supabase.js';
 import { syncRwaAssets, type SyncResult } from './sync.js';
+import { runWatchdog, type WatchdogRunResult } from './agents/watchdog.js';
+import { runNewsTriage, type NewsTriageResult } from './agents/news-triage.js';
+import { runMarketBrief, type BriefRunResult } from './agents/market-brief.js';
+import { createCopilotStream, generateCopilotReply } from './copilot.js';
+import { getLlmModel, isLlmConfigured } from './llm.js';
 
 const app = new Hono();
 
@@ -24,6 +37,38 @@ app.use(
 
 let lastSyncResult: SyncResult | null = null;
 let lastSyncError: string | null = null;
+let lastWatchdogResult: WatchdogRunResult | null = null;
+let lastNewsResult: NewsTriageResult | null = null;
+let lastBriefResult: BriefRunResult | null = null;
+
+const VALID_PULSE_KINDS = new Set<PulseKind>(['brief', 'alert', 'spread', 'news']);
+const VALID_PULSE_SEVERITIES = new Set<PulseSeverity>(['info', 'notable', 'high']);
+
+const copilotBodySchema = z.object({
+  messages: z
+    .array(
+      z.object({
+        role: z.enum(['user', 'assistant']),
+        content: z.string().min(1).max(2000),
+      })
+    )
+    .min(1)
+    .max(20),
+  activeAssetId: z.string().optional(),
+  pulseItemId: z.string().optional(),
+  portfolio: z
+    .array(
+      z.object({
+        coingecko_id: z.string(),
+        symbol: z.string(),
+        name: z.string(),
+        category: z.enum(['stocks', 'etfs', 'treasuries', 'commodities']),
+        balance: z.number(),
+        value_usd: z.number(),
+      })
+    )
+    .optional(),
+});
 
 const VALID_CATEGORIES = new Set<RwaCategory>([
   'stocks',
@@ -52,9 +97,20 @@ app.get('/health', (c) => {
     status: 'ok',
     service: 'ravee-agents',
     timestamp: new Date().toISOString(),
+    llm_configured: isLlmConfigured(),
+    llm_models: {
+      copilot: getLlmModel('copilot'),
+      copilot_fallback: getLlmModel('copilot_fallback'),
+      brief: getLlmModel('brief'),
+    },
     sync_interval_ms: env.SYNC_INTERVAL_MS,
+    brief_interval_ms: env.BRIEF_INTERVAL_MS,
+    news_interval_ms: env.NEWS_INTERVAL_MS,
     last_sync: lastSyncResult,
     last_sync_error: lastSyncError,
+    last_watchdog: lastWatchdogResult,
+    last_news: lastNewsResult,
+    last_brief: lastBriefResult,
   });
 });
 
@@ -193,52 +249,87 @@ app.get('/api/assets', async (c) => {
   });
 });
 
+function rankProvider(a: RwaAsset): number {
+  const hasPrice = a.price_usd !== null && a.price_usd > 0 ? 1 : 0;
+  return hasPrice * 1e15 + (a.dex_liquidity_usd ?? 0) * 100 + (a.market_cap ?? 0);
+}
+
+async function resolveAssetByParam(id: string): Promise<RwaAsset | null> {
+  const { data: byId } = await supabase
+    .from('ravee_assets')
+    .select('*')
+    .eq('coingecko_id', id)
+    .maybeSingle();
+  if (byId) return byId as RwaAsset;
+
+  const { data: byMint } = await supabase
+    .from('ravee_assets')
+    .select('*')
+    .eq('solana_mint', id)
+    .maybeSingle();
+  if (byMint) return byMint as RwaAsset;
+
+  // Canonical ticker lookup (e.g. /asset/tsla, /asset/nvda, /asset/xau)
+  const upper = id.toUpperCase();
+  const { data: byTicker } = await supabase
+    .from('ravee_assets')
+    .select('*')
+    .ilike('underlying_ticker', upper)
+    .limit(20);
+
+  if (byTicker && byTicker.length > 0) {
+    const sorted = (byTicker as RwaAsset[]).sort((a, b) => rankProvider(b) - rankProvider(a));
+    return sorted[0];
+  }
+
+  // Fallback by symbol (e.g. /asset/usdy, /asset/ousg)
+  const { data: bySymbol } = await supabase
+    .from('ravee_assets')
+    .select('*')
+    .ilike('symbol', upper)
+    .limit(10);
+
+  if (bySymbol && bySymbol.length > 0) {
+    const sorted = (bySymbol as RwaAsset[]).sort((a, b) => rankProvider(b) - rankProvider(a));
+    return sorted[0];
+  }
+
+  return null;
+}
+
 app.get('/api/assets/:id', async (c) => {
   const id = c.req.param('id').trim();
   if (!id) {
     return c.json({ error: 'Asset ID is required' }, 400);
   }
 
-  let { data: asset, error } = await supabase
-    .from('ravee_assets')
-    .select('*')
-    .eq('coingecko_id', id)
-    .maybeSingle();
-
-  if (error) {
-    return c.json({ error: error.message }, 500);
-  }
-
-  // Fallback lookup by Solana mint address
-  if (!asset) {
-    const byMint = await supabase
-      .from('ravee_assets')
-      .select('*')
-      .eq('solana_mint', id)
-      .maybeSingle();
-    if (byMint.error) {
-      return c.json({ error: byMint.error.message }, 500);
-    }
-    asset = byMint.data;
-  }
-
-  if (!asset) {
+  const typedAsset = await resolveAssetByParam(id);
+  if (!typedAsset) {
     return c.json({ error: `Asset "${id}" not found` }, 404);
   }
 
-  const typedAsset = asset as RwaAsset;
   let peers: RwaAsset[] = [];
 
-  if (typedAsset.underlying_ticker) {
+  if (
+    typedAsset.underlying_ticker &&
+    typedAsset.underlying_ticker.toUpperCase() !== 'UST' &&
+    typedAsset.category !== 'treasuries'
+  ) {
     const { data: peerRows, error: peerError } = await supabase
       .from('ravee_assets')
       .select('*')
       .eq('underlying_ticker', typedAsset.underlying_ticker)
       .neq('coingecko_id', typedAsset.coingecko_id)
-      .order('market_cap', { ascending: false, nullsFirst: false });
+      .order('dex_liquidity_usd', { ascending: false, nullsFirst: false });
 
     if (!peerError && peerRows) {
-      peers = peerRows as RwaAsset[];
+      const anchorPrice = typedAsset.price_usd;
+      peers = (peerRows as RwaAsset[]).filter((p) => {
+        if (!anchorPrice || anchorPrice <= 0 || !p.price_usd || p.price_usd <= 0) {
+          return true;
+        }
+        return Math.abs(p.price_usd - anchorPrice) / anchorPrice <= 0.15;
+      });
     }
   }
 
@@ -246,6 +337,86 @@ app.get('/api/assets/:id', async (c) => {
     asset: typedAsset,
     peers,
   });
+});
+
+app.get('/api/assets/:id/predictions', async (c) => {
+  const id = c.req.param('id').trim();
+  if (!id) {
+    return c.json({ error: 'Asset ID is required' }, 400);
+  }
+
+  const asset = await resolveAssetByParam(id);
+  if (!asset) {
+    return c.json({ predictions: [] });
+  }
+
+  const predictions = await fetchRelatedPredictions(asset);
+  return c.json({ predictions });
+});
+
+const predictionOrderSchema = z.object({
+  ownerPubkey: z.string().min(32).max(64),
+  marketId: z.string().min(1),
+  isYes: z.boolean(),
+  amountUsd: z.number().finite().min(1).max(100_000),
+});
+
+app.post('/api/predictions/order', async (c) => {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400);
+  }
+
+  const parsed = predictionOrderSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      { error: parsed.error.issues[0]?.message ?? 'Invalid prediction order parameters' },
+      400
+    );
+  }
+
+  const result = await createPredictionOrder(parsed.data);
+  if (result.error) {
+    return c.json(result, 400);
+  }
+  return c.json(result);
+});
+
+app.get('/api/assets/:id/news', async (c) => {
+  const id = c.req.param('id').trim();
+  if (!id) {
+    return c.json({ error: 'Asset ID is required' }, 400);
+  }
+
+  const asset = await resolveAssetByParam(id);
+  if (!asset) {
+    return c.json({ news: [] });
+  }
+
+  const news = await fetchRelatedNews(asset);
+  return c.json({ news });
+});
+
+app.get('/api/assets/:id/technicals', async (c) => {
+  const id = c.req.param('id').trim();
+  if (!id) {
+    return c.json({ error: 'Asset ID is required' }, 400);
+  }
+
+  const asset = await resolveAssetByParam(id);
+  if (!asset) {
+    return c.json({ error: `Asset "${id}" not found` }, 404);
+  }
+
+  try {
+    const technicals = await computeAssetTechnicals(asset.coingecko_id);
+    return c.json(technicals);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: message }, 502);
+  }
 });
 
 app.get('/api/assets/:id/chart', async (c) => {
@@ -281,10 +452,150 @@ app.post('/api/sync', async (c) => {
     const result = await syncRwaAssets(force);
     lastSyncResult = result;
     lastSyncError = null;
+    // Run deterministic watchdog right after sync
+    void runWatchdog()
+      .then((res) => {
+        lastWatchdogResult = res;
+      })
+      .catch((err) => console.error('[watchdog] Post-sync error:', err));
     return c.json(result);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     lastSyncError = message;
+    return c.json({ error: message }, 500);
+  }
+});
+
+app.get('/api/pulse', async (c) => {
+  const kindParam = c.req.query('kind')?.toLowerCase();
+  const severityParam = c.req.query('severity')?.toLowerCase();
+  const limitRaw = Number(c.req.query('limit') ?? '50');
+  const limit = Number.isFinite(limitRaw)
+    ? Math.min(Math.max(Math.trunc(limitRaw), 1), 150)
+    : 50;
+
+  let query = supabase
+    .from('ravee_pulse_items')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+
+  if (kindParam && kindParam !== 'all') {
+    if (!VALID_PULSE_KINDS.has(kindParam as PulseKind)) {
+      return c.json({ error: `Invalid pulse kind "${kindParam}"` }, 400);
+    }
+    query = query.eq('kind', kindParam);
+  }
+
+  if (severityParam && severityParam !== 'all') {
+    if (!VALID_PULSE_SEVERITIES.has(severityParam as PulseSeverity)) {
+      return c.json({ error: `Invalid severity "${severityParam}"` }, 400);
+    }
+    query = query.eq('severity', severityParam);
+  }
+
+  const { data, error } = await query;
+  if (error) {
+    return c.json({ error: error.message }, 500);
+  }
+
+  const items = (data ?? []) as RwaPulseItem[];
+  return c.json({ items, total: items.length });
+});
+
+app.post('/api/pulse/watchdog', async (c) => {
+  try {
+    const result = await runWatchdog();
+    lastWatchdogResult = result;
+    return c.json(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: message }, 500);
+  }
+});
+
+app.post('/api/pulse/news', async (c) => {
+  try {
+    const result = await runNewsTriage();
+    lastNewsResult = result;
+    return c.json(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: message }, 500);
+  }
+});
+
+app.post('/api/pulse/brief', async (c) => {
+  const force = c.req.query('force') === 'true';
+  try {
+    const result = await runMarketBrief(force);
+    lastBriefResult = result;
+    return c.json(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: message }, 500);
+  }
+});
+
+app.post('/api/copilot', async (c) => {
+  const raw = await c.req.json().catch(() => null);
+  const parsed = copilotBodySchema.safeParse(raw);
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid copilot request', details: parsed.error.flatten() }, 400);
+  }
+  try {
+    const response = await generateCopilotReply(parsed.data);
+    return c.json(response);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: message }, 500);
+  }
+});
+
+app.post('/api/copilot/stream', async (c) => {
+  const raw = await c.req.json().catch(() => null);
+  const parsed = copilotBodySchema.safeParse(raw);
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid copilot request', details: parsed.error.flatten() }, 400);
+  }
+
+  try {
+    const { ctx, stream } = await createCopilotStream(parsed.data);
+
+    return streamSSE(c, async (sse) => {
+      await sse.writeSSE({
+        event: 'meta',
+        data: JSON.stringify({
+          intent: ctx.intent,
+          model: ctx.model,
+          citations: ctx.citations,
+        }),
+      });
+
+      try {
+        for await (const chunk of stream) {
+          const delta = chunk.choices[0]?.delta?.content;
+          if (delta) {
+            await sse.writeSSE({
+              event: 'delta',
+              data: JSON.stringify({ text: delta }),
+            });
+          }
+        }
+        await sse.writeSSE({
+          event: 'done',
+          data: JSON.stringify({ generated_at: new Date().toISOString() }),
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        await sse.writeSSE({
+          event: 'error',
+          data: JSON.stringify({ error: message }),
+        });
+      }
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
     return c.json({ error: message }, 500);
   }
 });
@@ -294,10 +605,31 @@ async function runScheduledSync() {
     const result = await syncRwaAssets(false);
     lastSyncResult = result;
     lastSyncError = null;
+    try {
+      lastWatchdogResult = await runWatchdog();
+    } catch (wErr) {
+      console.error('[scheduler] Watchdog failed:', wErr instanceof Error ? wErr.message : wErr);
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     lastSyncError = message;
     console.error('[scheduler] Sync failed:', message);
+  }
+}
+
+async function runScheduledBrief() {
+  try {
+    lastBriefResult = await runMarketBrief(false);
+  } catch (err) {
+    console.error('[scheduler] Brief failed:', err instanceof Error ? err.message : err);
+  }
+}
+
+async function runScheduledNews() {
+  try {
+    lastNewsResult = await runNewsTriage();
+  } catch (err) {
+    console.error('[scheduler] News triage failed:', err instanceof Error ? err.message : err);
   }
 }
 
@@ -308,7 +640,7 @@ const server = serve(
   },
   (info) => {
     console.log(
-      `[ravee-agents] Listening on http://localhost:${info.port} (sync every ${Math.round(env.SYNC_INTERVAL_MS / 1000)}s)`
+      `[ravee-agents] Listening on http://localhost:${info.port} (sync ${Math.round(env.SYNC_INTERVAL_MS / 1000)}s · news ${Math.round(env.NEWS_INTERVAL_MS / 60000)}m · brief ${Math.round(env.BRIEF_INTERVAL_MS / 3600000)}h)`
     );
   }
 );
@@ -317,13 +649,31 @@ if (env.SYNC_ON_STARTUP) {
   void runScheduledSync();
 }
 
+if (env.AGENTS_ON_STARTUP) {
+  // Slight stagger on startup so initial sync can settle first
+  setTimeout(() => {
+    void runScheduledNews();
+    void runScheduledBrief();
+  }, 6_000);
+}
+
 const syncTimer = setInterval(() => {
   void runScheduledSync();
 }, env.SYNC_INTERVAL_MS);
 
+const newsTimer = setInterval(() => {
+  void runScheduledNews();
+}, env.NEWS_INTERVAL_MS);
+
+const briefTimer = setInterval(() => {
+  void runScheduledBrief();
+}, env.BRIEF_INTERVAL_MS);
+
 function shutdown(signal: string) {
   console.log(`[ravee-agents] Received ${signal}, shutting down...`);
   clearInterval(syncTimer);
+  clearInterval(newsTimer);
+  clearInterval(briefTimer);
   server.close(() => {
     process.exit(0);
   });
