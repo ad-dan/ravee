@@ -167,6 +167,7 @@ function toCitation(a: RwaAsset): CopilotCitation {
     symbol: a.symbol.toUpperCase(),
     name: getCleanAssetDisplay(a).displayName,
     issuer: a.issuer,
+    solana_mint: a.solana_mint,
     price_usd: a.price_usd,
     price_change_24h: a.price_change_24h,
     dex_liquidity_usd: a.dex_liquidity_usd,

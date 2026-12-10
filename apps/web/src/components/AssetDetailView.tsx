@@ -1,8 +1,10 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
+import { useWallet } from '@solana/wallet-adapter-react';
+import { VersionedTransaction } from '@solana/web3.js';
 import {
   ArrowLeft,
   Star,
@@ -12,9 +14,21 @@ import {
   ExternalLink,
   ArrowUpRight,
   Terminal,
+  AlertTriangle,
+  ShieldCheck,
+  X,
+  Loader2,
+  RefreshCw,
 } from 'lucide-react';
-import { getCleanAssetDisplay } from '@ravee/shared';
 import {
+  getCleanAssetDisplay,
+  scoreGroupExecution,
+  type RwaAsset,
+  type SwapOrderResponse,
+} from '@ravee/shared';
+import {
+  createSwapOrder,
+  executeSwapOrder,
   fetchAssetChart,
   fetchAssetDetail,
   fetchAssetNews,
@@ -40,10 +54,13 @@ import {
   type ChartRange,
   type ScrubPoint,
 } from './ScrubbablePriceChart';
+import { HardwareEmptyState, ModalDialog } from './ui/Primitives';
 
 interface AssetDetailViewProps {
   id: string;
 }
+
+type TradeSide = 'buy' | 'sell';
 
 const RANGE_LABELS: Record<ChartRange, string> = {
   '1': 'today',
@@ -51,6 +68,9 @@ const RANGE_LABELS: Record<ChartRange, string> = {
   '30': 'past month',
   '90': 'past 3 months',
 };
+
+const BUY_PRESETS = ['50', '100', '250', '1000'];
+const SELL_PRESETS = ['1', '5', '10', '25'];
 
 function formatRelativeTime(iso: string): string {
   const diffMs = Date.now() - Date.parse(iso);
@@ -63,16 +83,43 @@ function formatRelativeTime(iso: string): string {
   return `${days}d ago`;
 }
 
+function base64ToBytes(b64: string): Uint8Array {
+  const binary = window.atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return window.btoa(binary);
+}
+
 export function AssetDetailView({ id }: AssetDetailViewProps) {
   const [range, setRange] = useState<ChartRange>('7');
   const [scrubPoint, setScrubPoint] = useState<ScrubPoint | null>(null);
   const [copiedMint, setCopiedMint] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
-  const [usdInput, setUsdInput] = useState('250');
+
+  const [tradeSide, setTradeSide] = useState<TradeSide>('buy');
+  const [amountInput, setAmountInput] = useState('250');
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [swapQuote, setSwapQuote] = useState<SwapOrderResponse | null>(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [swapExecuting, setSwapExecuting] = useState(false);
+  const [swapTxSignature, setSwapTxSignature] = useState<string | null>(null);
+  const [swapError, setSwapError] = useState<string | null>(null);
+  const [mobileTradeOpen, setMobileTradeOpen] = useState(false);
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
 
+  const { publicKey, connected, signTransaction } = useWallet();
   const { isWatched, toggle: toggleWatch } = useWatchlist();
-  const { openCopilot } = useUI();
+  const { openCopilot, openWalletModal } = useUI();
 
   const {
     data: detail,
@@ -84,7 +131,6 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
     staleTime: 30_000,
   });
 
-  // Honor optional ?provider=<coingecko_id> query param on initial load
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
@@ -197,6 +243,12 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
     };
   }, [prices, scrubPoint, asset, range]);
 
+  const executionScores = useMemo(() => {
+    if (allVariants.length === 0) return new Map();
+    const scored = scoreGroupExecution(allVariants);
+    return new Map(scored.map((s) => [s.coingecko_id, s]));
+  }, [allVariants]);
+
   const providerComparison = useMemo(() => {
     if (!asset || peers.length === 0) return [];
     const all = [asset, ...peers].filter((a) => a.price_usd !== null && a.price_usd > 0);
@@ -204,32 +256,35 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
     const liquid = all.filter((a) => (a.dex_liquidity_usd ?? 0) >= 25_000);
     const bestLiquidPrice =
       liquid.length > 0 ? Math.min(...liquid.map((a) => a.price_usd ?? Infinity)) : null;
-    const maxLiq = Math.max(...all.map((a) => a.dex_liquidity_usd ?? 0));
     const basePrice = asset.price_usd ?? bestLiquidPrice ?? 0;
 
     return all
-      .sort((a, b) => (b.dex_liquidity_usd ?? 0) - (a.dex_liquidity_usd ?? 0))
+      .sort((a, b) => {
+        const sa = executionScores.get(a.coingecko_id)?.score ?? 0;
+        const sb = executionScores.get(b.coingecko_id)?.score ?? 0;
+        return sb - sa;
+      })
       .map((item) => {
         const diffPct =
           basePrice > 0 && item.price_usd !== null
             ? ((item.price_usd - basePrice) / basePrice) * 100
             : 0;
         const isLiquid = (item.dex_liquidity_usd ?? 0) >= 25_000;
+        const exec = executionScores.get(item.coingecko_id);
         return {
           item,
           isCurrent: item.coingecko_id === asset.coingecko_id,
           isBestPrice:
             isLiquid && bestLiquidPrice !== null && item.price_usd === bestLiquidPrice,
-          isDeepestLiq: maxLiq > 0 && item.dex_liquidity_usd === maxLiq,
+          exec,
           diffPct,
         };
       });
-  }, [asset, peers]);
+  }, [asset, peers, executionScores]);
 
-  // Check if a liquid sibling provider is meaningfully cheaper (>= 0.25%)
   const cheaperPeer = useMemo(() => {
     if (!asset?.price_usd || asset.price_usd <= 0 || peers.length === 0) return null;
-    let best: { peer: (typeof peers)[number]; savePct: number } | null = null;
+    let best: { peer: RwaAsset; savePct: number } | null = null;
     for (const peer of peers) {
       if (
         peer.price_usd &&
@@ -246,7 +301,6 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
     return best;
   }, [asset?.price_usd, peers]);
 
-  // Synthesize deterministic technical signals strictly from price action & indicators
   const liveSignals = useMemo(() => {
     if (!asset || !technicals) return null;
 
@@ -264,7 +318,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
     }
 
     type VerdictTone = 'bullish' | 'bearish' | 'oversold' | 'neutral';
-    let verdict: string = 'NEUTRAL';
+    let verdict = 'NEUTRAL';
     let tone: VerdictTone = 'neutral';
 
     if (technicals.rsi_14 !== null && technicals.rsi_14 <= 32) {
@@ -304,9 +358,9 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
     }
 
     if (technicals.range_52w_pct !== null && technicals.range_52w_pct >= 85) {
-      chips.push({ label: `Near 52W high`, tone: 'up' });
+      chips.push({ label: 'Near 52W high', tone: 'up' });
     } else if (technicals.range_52w_pct !== null && technicals.range_52w_pct <= 20) {
-      chips.push({ label: `Near 52W low`, tone: 'accent' });
+      chips.push({ label: 'Near 52W low', tone: 'accent' });
     } else if (technicals.volatility_30d !== null && technicals.volatility_30d >= 40) {
       chips.push({
         label: `High vol ${technicals.volatility_30d.toFixed(0)}%`,
@@ -322,30 +376,62 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
     };
   }, [asset, technicals]);
 
+  const parsedInput = Number(amountInput.replace(/[^0-9.]/g, ''));
+  const validInput = Number.isFinite(parsedInput) && parsedInput > 0 ? parsedInput : 0;
+
+  const fetchSwapQuote = useCallback(async () => {
+    if (!asset?.solana_mint || validInput <= 0) return null;
+    setQuoteLoading(true);
+    setSwapError(null);
+    try {
+      const order = await createSwapOrder({
+        side: tradeSide,
+        assetMint: asset.solana_mint,
+        amountUi: validInput,
+        taker: connected && publicKey ? publicKey.toBase58() : undefined,
+      });
+      setSwapQuote(order);
+      return order;
+    } catch (err) {
+      setSwapQuote(null);
+      setSwapError(err instanceof Error ? err.message : 'Unable to fetch live Jupiter quote.');
+      return null;
+    } finally {
+      setQuoteLoading(false);
+    }
+  }, [asset?.solana_mint, validInput, tradeSide, connected, publicKey]);
+
+  useEffect(() => {
+    if (!reviewOpen || swapTxSignature) return;
+    void fetchSwapQuote();
+  }, [reviewOpen, connected, publicKey, fetchSwapQuote, swapTxSignature]);
+
   if (isLoading) {
     return (
-      <div className="p-8">
-        <div className="h-6 w-40 bg-white/[0.06] animate-pulse mb-8" />
-        <div className="h-[360px] bg-white/[0.04] animate-pulse" />
+      <div className="p-5 sm:p-8 space-y-6">
+        <div className="h-7 w-44 ravee-skeleton" />
+        <div className="h-14 w-64 ravee-skeleton" />
+        <div className="h-[340px] w-full ravee-skeleton" />
       </div>
     );
   }
 
   if (isError || !asset) {
     return (
-      <div className="px-8 pt-20 text-center">
-        <h1 className="text-[30px] font-semibold text-white mb-3">
-          We could not find this asset.
-        </h1>
-        <p className="text-[15px] text-[#a8adb8] mb-7">
-          It may have been delisted or moved to a different ticker.
-        </p>
-        <Link
-          href="/"
-          className="te-btn-orange inline-flex items-center gap-2 px-5 py-3 text-[15px] font-bold"
-        >
-          <ArrowLeft className="w-4 h-4" /> Back to markets
-        </Link>
+      <div className="px-6 py-20">
+        <HardwareEmptyState
+          variant="search"
+          title="Asset not found"
+          description="This market may have moved to another ticker or is no longer tracked."
+          action={
+            <Link
+              href="/"
+              className="te-btn-orange inline-flex items-center gap-2 px-5 py-3 text-[14px] font-bold"
+            >
+              <ArrowLeft className="w-4 h-4" /> Back to markets
+            </Link>
+          }
+        />
       </div>
     );
   }
@@ -353,18 +439,32 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
   const clean = getCleanAssetDisplay(asset);
   const watched = isWatched(asset.coingecko_id);
   const catMeta = CATEGORY_META[asset.category];
-  const parsedUsd = Number(usdInput.replace(/[^0-9.]/g, ''));
-  const validUsd = Number.isFinite(parsedUsd) && parsedUsd > 0 ? parsedUsd : 0;
-  const estShares =
-    validUsd > 0 && asset.price_usd && asset.price_usd > 0
-      ? validUsd / asset.price_usd
-      : null;
 
-  const jupiterUrl = `https://jup.ag/swap/USDC-${encodeURIComponent(asset.solana_mint)}`;
+  const estShares =
+    tradeSide === 'buy' && validInput > 0 && asset.price_usd && asset.price_usd > 0
+      ? validInput / asset.price_usd
+      : tradeSide === 'sell'
+        ? validInput
+        : 0;
+
+  const estUsdc =
+    tradeSide === 'sell' && validInput > 0 && asset.price_usd && asset.price_usd > 0
+      ? validInput * asset.price_usd
+      : tradeSide === 'buy'
+        ? validInput
+        : 0;
+
+  const jupiterUrl =
+    tradeSide === 'buy'
+      ? `https://jup.ag/swap/USDC-${encodeURIComponent(asset.solana_mint)}`
+      : `https://jup.ag/swap/${encodeURIComponent(asset.solana_mint)}-USDC`;
+
   const solscanUrl = `https://solscan.io/token/${encodeURIComponent(asset.solana_mint)}`;
   const geckoTerminalUrl = asset.top_pool_address
     ? `https://www.geckoterminal.com/solana/pools/${encodeURIComponent(asset.top_pool_address)}`
     : `https://www.geckoterminal.com/solana/tokens/${encodeURIComponent(asset.solana_mint)}`;
+
+  const isThinPool = (asset.dex_liquidity_usd ?? 0) < 25_000;
 
   const handleCopyMint = async () => {
     try {
@@ -388,109 +488,347 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
     }
   };
 
+  const switchSide = (next: TradeSide) => {
+    setTradeSide(next);
+    setAmountInput(next === 'buy' ? '250' : '5');
+    setSwapQuote(null);
+    setSwapTxSignature(null);
+    setSwapError(null);
+  };
+
+  const openOrderReview = () => {
+    if (validInput <= 0) return;
+    setMobileTradeOpen(false);
+    setSwapTxSignature(null);
+    setSwapError(null);
+    setSwapQuote(null);
+    setReviewOpen(true);
+  };
+
+  const handleExecuteSwap = async () => {
+    if (!connected || !publicKey || !signTransaction) {
+      openWalletModal();
+      return;
+    }
+    if (!asset?.solana_mint || validInput <= 0) return;
+
+    setSwapExecuting(true);
+    setSwapError(null);
+    try {
+      const freshOrder = await createSwapOrder({
+        side: tradeSide,
+        assetMint: asset.solana_mint,
+        amountUi: validInput,
+        taker: publicKey.toBase58(),
+      });
+      setSwapQuote(freshOrder);
+
+      if (!freshOrder.transaction || !freshOrder.requestId) {
+        setSwapError(
+          `Insufficient ${tradeSide === 'buy' ? 'USDC' : clean.rawSymbol} balance in your wallet or route unavailable.`
+        );
+        return;
+      }
+
+      const tx = VersionedTransaction.deserialize(base64ToBytes(freshOrder.transaction));
+      const signedTx = await signTransaction(tx);
+      const signedBase64 = bytesToBase64(signedTx.serialize());
+
+      const execRes = await executeSwapOrder({
+        signedTransaction: signedBase64,
+        requestId: freshOrder.requestId,
+        lastValidBlockHeight: freshOrder.lastValidBlockHeight,
+      });
+
+      if (!execRes.signature) {
+        setSwapError(execRes.error ?? 'Transaction failed to land on Solana.');
+        return;
+      }
+
+      setSwapTxSignature(execRes.signature);
+    } catch (err) {
+      setSwapError(err instanceof Error ? err.message : 'Swap cancelled or failed.');
+    } finally {
+      setSwapExecuting(false);
+    }
+  };
+
+  const renderTradeTicket = () => (
+    <div>
+      {/* Segmented Buy / Sell Control */}
+      <div className="px-5 py-4 bg-[#0B0C0E] border-b border-white/[0.11] flex items-center justify-between gap-3">
+        <div
+          role="group"
+          aria-label="Order side"
+          className="inline-flex border border-white/[0.18] divide-x divide-white/[0.18]"
+        >
+          <button
+            type="button"
+            onClick={() => switchSide('buy')}
+            className={`px-4 py-1.5 text-[13px] font-bold cursor-pointer transition-colors ${
+              tradeSide === 'buy'
+                ? 'bg-[#FF4F00] text-[#060607]'
+                : 'bg-[#08090B] text-[#A1A7B3] hover:text-[#F5F5F7]'
+            }`}
+          >
+            Buy
+          </button>
+          <button
+            type="button"
+            onClick={() => switchSide('sell')}
+            className={`px-4 py-1.5 text-[13px] font-bold cursor-pointer transition-colors ${
+              tradeSide === 'sell'
+                ? 'bg-[#F5F2EB] text-[#060607]'
+                : 'bg-[#08090B] text-[#A1A7B3] hover:text-[#F5F5F7]'
+            }`}
+          >
+            Sell
+          </button>
+        </div>
+
+        <span className="text-[12px] text-[#A1A7B3] truncate">
+          via <span className="text-[#F5F5F7] font-semibold">{clean.providerShort}</span>
+        </span>
+      </div>
+
+      <div className="p-5 sm:p-6">
+        {tradeSide === 'buy' && cheaperPeer && (
+          <button
+            type="button"
+            onClick={() => handleSelectVariant(cheaperPeer.peer.coingecko_id)}
+            className="w-full mb-4 px-3.5 py-2.5 border border-[#FF4F00] bg-[#FF4F00]/10 hover:bg-[#FF4F00] text-[#F5F5F7] hover:text-[#060607] flex items-center justify-between text-[13px] font-semibold transition-colors group cursor-pointer"
+          >
+            <span>
+              {getCleanAssetDisplay(cheaperPeer.peer).providerShort} is quoted{' '}
+              {cheaperPeer.savePct.toFixed(2)}% lower
+            </span>
+            <span className="inline-flex items-center gap-1 text-[#FF4F00] group-hover:text-[#060607]">
+              Switch <ArrowUpRight className="w-3.5 h-3.5" />
+            </span>
+          </button>
+        )}
+
+        {/* Recessed Hardware Order Input */}
+        <div className="te-dashed-slot p-4 mb-3">
+          <div className="flex items-center justify-between text-[12.5px] text-[#7C8391] mb-1.5">
+            <label htmlFor="order-amount-input">
+              {tradeSide === 'buy' ? 'Pay amount (USDC)' : `Sell amount (${clean.displaySymbol})`}
+            </label>
+            <span className="tabular-nums text-[#A1A7B3]">
+              {formatPrice(asset.price_usd)} / share
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {tradeSide === 'buy' && (
+              <span className="font-pixel text-[26px] text-[#7C8391]">$</span>
+            )}
+            <input
+              id="order-amount-input"
+              type="text"
+              inputMode="decimal"
+              value={amountInput}
+              onChange={(e) => {
+                const cleaned = e.target.value.replace(/[^0-9.]/g, '');
+                setAmountInput(cleaned);
+              }}
+              placeholder="0"
+              className="w-full bg-transparent font-pixel text-[32px] font-bold text-[#F5F5F7] focus:outline-none"
+            />
+            {tradeSide === 'sell' && (
+              <span className="text-[13px] font-semibold text-[#7C8391] uppercase">
+                {clean.displaySymbol}
+              </span>
+            )}
+          </div>
+
+          {/* Quick Preset Amounts */}
+          <div className="mt-3 pt-2.5 border-t border-white/[0.08] flex items-center gap-1.5 flex-wrap">
+            {(tradeSide === 'buy' ? BUY_PRESETS : SELL_PRESETS).map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setAmountInput(preset)}
+                className={`px-2.5 py-1 text-[12px] font-semibold tabular-nums border transition-colors cursor-pointer ${
+                  amountInput === preset
+                    ? 'bg-[#F5F2EB] text-[#060607] border-[#F5F2EB]'
+                    : 'bg-[#0B0C0E] text-[#A1A7B3] border-white/[0.14] hover:border-white/35 hover:text-[#F5F5F7]'
+                }`}
+              >
+                {tradeSide === 'buy' ? `$${preset}` : `${preset} ${clean.displaySymbol}`}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Order Summary Readout */}
+        <div className="p-3.5 bg-[#08090B] border border-white/[0.11] space-y-2 text-[12.5px] mb-4 tabular-nums">
+          <div className="flex items-center justify-between">
+            <span className="text-[#7C8391]">
+              {tradeSide === 'buy' ? 'Est. receive' : 'Est. proceeds'}
+            </span>
+            <span className="text-[#F5F5F7] font-semibold">
+              {tradeSide === 'buy'
+                ? `${estShares > 0 ? estShares.toFixed(estShares >= 1 ? 4 : 6) : '0'} ${clean.rawSymbol}`
+                : formatPrice(estUsdc)}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between">
+            <span className="text-[#7C8391]">Solana pool depth</span>
+            <LiquidityMeter liquidityUsd={asset.dex_liquidity_usd} showTier />
+          </div>
+
+          <div className="flex items-center justify-between">
+            <span className="text-[#7C8391]">Ravee platform fee</span>
+            <span className="text-[#00DC82] font-semibold">$0.00 (0%)</span>
+          </div>
+        </div>
+
+        {isThinPool && (
+          <div className="mb-4 px-3.5 py-2.5 border border-[#F5B800]/40 bg-[#F5B800]/10 flex items-start gap-2.5 text-[12.5px] text-[#F5B800]">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>
+              Thin Solana DEX depth ({formatCompactUsd(asset.dex_liquidity_usd)}). Larger orders may experience higher price impact.
+            </span>
+          </div>
+        )}
+
+        {/* Primary Action: Opens Trustworthy Review Receipt */}
+        <button
+          type="button"
+          disabled={validInput <= 0}
+          onClick={openOrderReview}
+          className="te-btn-orange w-full min-h-[46px] py-3.5 px-5 text-[14.5px] font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          <span>
+            {validInput > 0
+              ? tradeSide === 'buy'
+                ? `Review Buy · $${validInput.toLocaleString('en-US')}`
+                : `Review Sell · ${validInput} ${clean.displaySymbol}`
+              : 'Enter an amount to continue'}
+          </span>
+          <ArrowUpRight className="w-4 h-4" />
+        </button>
+
+        <p className="mt-3 text-center text-[12px] text-[#7C8391] leading-relaxed">
+          Routes via Jupiter on Solana. Final execution depends on live on-chain quote, slippage, and network fee.
+        </p>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="w-full">
+    <div className="w-full pb-20 lg:pb-0">
       {/* Top Breadcrumb Bar */}
-      <div className="border-b border-white/[0.14] px-5 sm:px-8 h-[56px] flex items-center justify-between">
+      <div className="border-b border-white/[0.11] bg-[#0B0C0E] px-4 sm:px-8 h-[56px] flex items-center justify-between gap-2">
         <Link
           href="/"
-          className="inline-flex items-center gap-2 text-[14px] text-[#a8adb8] hover:text-white transition-colors"
+          className="inline-flex items-center gap-1.5 sm:gap-2 text-[13.5px] text-[#A1A7B3] hover:text-[#F5F5F7] transition-colors min-w-0 shrink-0"
         >
-          <ArrowLeft className="w-4 h-4" />
-          <span>All markets</span>
-          <span className="text-white/25">/</span>
-          <span className="text-[#FF5500] font-medium">{catMeta.label}</span>
+          <ArrowLeft className="w-4 h-4 shrink-0" />
+          <span>Markets</span>
+          <span className="hidden sm:inline text-white/25">/</span>
+          <span className="hidden sm:inline text-[#FF4F00] font-semibold">{catMeta.label}</span>
         </Link>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() =>
               openCopilot({
                 activeAssetId: asset.coingecko_id,
-                initialPrompt: `Analyze ${clean.displayName} (${asset.symbol.toUpperCase()}) on Solana — compare issuers, DEX liquidity, and any active spreads.`,
+                initialPrompt: `Analyze ${clean.displayName} (${asset.symbol.toUpperCase()}) on Solana — compare issuers, DEX liquidity, and active spreads.`,
               })
             }
-            className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-medium cursor-pointer"
+            className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[12.5px] font-semibold cursor-pointer"
           >
-            <Terminal className="w-3.5 h-3.5 text-[#FF5500]" />
+            <Terminal className="w-3.5 h-3.5 text-[#FF4F00]" />
             <span className="hidden sm:inline">Ask Copilot</span>
           </button>
+
           <button
             type="button"
             onClick={() => toggleWatch(asset.coingecko_id)}
-            className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[13px] cursor-pointer"
+            className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[12.5px] font-semibold cursor-pointer"
           >
             <Star
               className={`w-3.5 h-3.5 ${
-                watched ? 'fill-[#FF5500] text-[#FF5500]' : 'text-[#a8adb8]'
+                watched ? 'fill-[#FF4F00] text-[#FF4F00]' : 'text-[#A1A7B3]'
               }`}
             />
             <span>{watched ? 'Watching' : 'Watch'}</span>
           </button>
+
           <button
             type="button"
             onClick={() => void handleShare()}
-            className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[13px] cursor-pointer"
+            className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[12.5px] font-semibold cursor-pointer"
           >
             {copiedShare ? (
               <>
-                <Check className="w-3.5 h-3.5 text-[#00E676]" />
-                <span className="text-[#00E676]">Copied</span>
+                <Check className="w-3.5 h-3.5 text-[#00DC82]" />
+                <span className="text-[#00DC82]">Copied</span>
               </>
             ) : (
               <>
-                <Share2 className="w-3.5 h-3.5 text-[#a8adb8]" />
-                <span>Share</span>
+                <Share2 className="w-3.5 h-3.5 text-[#A1A7B3]" />
+                <span className="hidden sm:inline">Share</span>
               </>
             )}
           </button>
         </div>
       </div>
 
-      {/* Main 2-Column Exposed 1px Grid */}
+      {/* Main 12-Column Architectural Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12">
         {/* Left Column */}
-        <div className="lg:col-span-8 min-w-0 divide-y divide-white/[0.14]">
+        <div className="lg:col-span-8 min-w-0 divide-y divide-white/[0.11]">
           {/* Price + Interactive Chart Cell */}
-          <div className="p-5 sm:p-8">
-            <div className="flex items-center gap-4 mb-6">
-              <AssetAvatar
-                src={asset.image_url}
-                symbol={clean.displaySymbol}
-                name={clean.displayName}
-                size={44}
-              />
-              <div className="min-w-0">
-                <div className="flex items-baseline gap-2.5 flex-wrap">
-                  <h1 className="font-pixel text-[24px] sm:text-[30px] tracking-[-0.02em] leading-[1.1] text-white">
-                    {clean.displayName}
-                  </h1>
-                  <span className="text-[15px] font-medium text-[#767b85] uppercase">
-                    {clean.displaySymbol}
-                  </span>
+          <div className="p-5 sm:p-8 bg-[#060607]">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-5 mb-7">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <AssetAvatar
+                  src={asset.image_url}
+                  symbol={clean.displaySymbol}
+                  name={clean.displayName}
+                  size={48}
+                />
+                <div className="min-w-0">
+                  <div className="flex items-baseline gap-2.5 flex-wrap">
+                    <h1 className="font-pixel text-[26px] sm:text-[32px] font-bold tracking-[-0.02em] leading-[1.1] text-[#F5F5F7]">
+                      {clean.displayName}
+                    </h1>
+                    <span className="text-[15px] font-semibold text-[#7C8391] uppercase">
+                      {clean.displaySymbol}
+                    </span>
+                  </div>
+                  <p className="text-[13.5px] text-[#A1A7B3] mt-1">
+                    {catMeta.label} · Token <span className="text-[#F5F5F7] font-medium">{clean.rawSymbol}</span> by{' '}
+                    <span className="text-[#F5F5F7] font-medium">{clean.providerShort}</span> · Open 24/7
+                  </p>
                 </div>
-                <p className="text-[14px] text-[#767b85] mt-1">
-                  {catMeta.label} · 24/7
-                </p>
               </div>
-            </div>
 
-            <div className="mb-7">
-              <div className="font-pixel text-[40px] sm:text-[54px] tracking-[-0.03em] leading-none text-white">
-                {formatPrice(displayStats.price)}
-              </div>
-              <div className="mt-2.5 flex items-center gap-2 tabular-nums text-[15px]">
-                <span
-                  className={`font-semibold ${
-                    displayStats.isUp ? 'text-[#00E676]' : 'text-[#FF3B30]'
-                  }`}
-                >
-                  {displayStats.deltaUsd !== null
-                    ? `${displayStats.deltaUsd >= 0 ? '+' : '-'}${formatPrice(Math.abs(displayStats.deltaUsd))} (${formatPercent(displayStats.deltaPct)})`
-                    : formatPercent(displayStats.deltaPct)}
-                </span>
-                <span className="text-[#767b85]">{displayStats.timeLabel}</span>
+              <div className="sm:text-right tabular-nums shrink-0">
+                <div className="font-pixel text-[40px] sm:text-[54px] font-bold tracking-[-0.03em] leading-none text-[#F5F5F7]">
+                  {formatPrice(displayStats.price)}
+                </div>
+                <div className="mt-2.5 flex sm:justify-end items-center gap-2 text-[14.5px]">
+                  <span
+                    className={`font-semibold inline-flex items-center gap-1 ${
+                      displayStats.isUp ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                    }`}
+                  >
+                    <span aria-hidden="true" className="text-[9px]">
+                      {displayStats.isUp ? '▲' : '▼'}
+                    </span>
+                    {displayStats.deltaUsd !== null
+                      ? `${displayStats.deltaUsd >= 0 ? '+' : '-'}${formatPrice(Math.abs(displayStats.deltaUsd))} (${formatPercent(displayStats.deltaPct)})`
+                      : formatPercent(displayStats.deltaPct)}
+                  </span>
+                  <span className="text-[#7C8391]">{displayStats.timeLabel}</span>
+                </div>
               </div>
             </div>
 
@@ -506,22 +844,24 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
             />
           </div>
 
-          {/* Key Numbers & Technicals Grid (Unified with Live Technical Signal) */}
+          {/* Key Numbers & Technicals */}
           <section>
-            <div className="px-5 sm:px-8 py-4 border-b border-white/[0.14] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="px-5 sm:px-8 py-4 te-panel-header flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-4 flex-wrap">
-                <h2 className="text-[15px] font-semibold text-white">Key numbers &amp; technicals</h2>
+                <h2 className="font-pixel text-[15px] font-bold text-[#F5F5F7]">
+                  Key numbers &amp; technicals
+                </h2>
                 {liveSignals && (
                   <div className="inline-flex items-center gap-2.5 pl-4 border-l border-white/[0.14]">
                     <span
                       className={`font-pixel text-[13px] font-bold ${
                         liveSignals.tone === 'bullish'
-                          ? 'text-[#00E676]'
+                          ? 'text-[#00DC82]'
                           : liveSignals.tone === 'bearish'
-                            ? 'text-[#FF3B30]'
+                            ? 'text-[#FF453A]'
                             : liveSignals.tone === 'oversold'
-                              ? 'text-[#FF5500]'
-                              : 'text-white'
+                              ? 'text-[#FF4F00]'
+                              : 'text-[#F5F5F7]'
                       }`}
                     >
                       {liveSignals.verdict}
@@ -531,17 +871,17 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                         const active = i < liveSignals.strength;
                         const barColor =
                           liveSignals.tone === 'bullish'
-                            ? 'bg-[#00E676]'
+                            ? 'bg-[#00DC82]'
                             : liveSignals.tone === 'bearish'
-                              ? 'bg-[#FF3B30]'
+                              ? 'bg-[#FF453A]'
                               : liveSignals.tone === 'oversold'
-                                ? 'bg-[#FF5500]'
-                                : 'bg-white';
+                                ? 'bg-[#FF4F00]'
+                                : 'bg-[#F5F5F7]';
                         return (
                           <span
                             key={i}
-                            className={`w-[3px] h-[10px] ${
-                              active ? barColor : 'bg-white/[0.15]'
+                            className={`w-[3px] h-[11px] ${
+                              active ? barColor : 'bg-white/[0.14]'
                             }`}
                           />
                         );
@@ -556,17 +896,17 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                   {liveSignals.chips.map((chip) => {
                     const toneClasses =
                       chip.tone === 'up'
-                        ? 'border-[#00E676]/40 text-[#00E676]'
+                        ? 'border-[#00DC82]/35 bg-[#00DC82]/10 text-[#00DC82]'
                         : chip.tone === 'down'
-                          ? 'border-[#FF3B30]/40 text-[#FF3B30]'
+                          ? 'border-[#FF453A]/35 bg-[#FF453A]/10 text-[#FF453A]'
                           : chip.tone === 'accent'
-                            ? 'border-[#FF5500]/60 text-[#FF5500]'
-                            : 'border-white/[0.18] text-[#a8adb8]';
+                            ? 'border-[#FF4F00]/45 bg-[#FF4F00]/10 text-[#FF4F00]'
+                            : 'border-white/[0.16] text-[#A1A7B3]';
 
                     return (
                       <span
                         key={chip.label}
-                        className={`px-2 py-0.5 border text-[12px] font-medium ${toneClasses}`}
+                        className={`px-2.5 py-0.5 border text-[12px] font-semibold ${toneClasses}`}
                       >
                         {chip.label}
                       </span>
@@ -576,29 +916,31 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
               )}
             </div>
 
-            {/* Row 1: 52W Range, RSI(14), Moving Average Trend, Volatility */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 divide-x divide-white/[0.14]">
+            {/* Row 1 */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 divide-x divide-white/[0.11]">
               <div className="p-5 sm:px-8">
-                <div className="text-[13px] text-[#767b85] mb-1.5">
-                  {technicals && technicals.days_available < 300 ? 'Period range' : '52-week range'}
+                <div className="text-[12.5px] text-[#7C8391] mb-2">
+                  {technicals && technicals.days_available < 300
+                    ? 'Period range'
+                    : '52-week range'}
                 </div>
                 {technicalsLoading ? (
-                  <div className="h-5 w-28 bg-white/[0.05] animate-pulse" />
+                  <div className="h-6 w-28 ravee-skeleton" />
                 ) : technicals?.low_52w != null && technicals?.high_52w != null ? (
                   <div>
-                    <div className="flex items-center justify-between text-[13px] tabular-nums text-white font-semibold mb-2">
+                    <div className="flex items-center justify-between text-[13px] tabular-nums text-[#F5F5F7] font-semibold mb-2">
                       <span>{formatPrice(technicals.low_52w)}</span>
                       <span>{formatPrice(technicals.high_52w)}</span>
                     </div>
-                    <div className="relative h-[3px] w-full bg-white/[0.16]">
+                    <div className="relative h-[4px] w-full bg-white/[0.12]">
                       {technicals.range_52w_pct !== null && (
                         <>
                           <div
-                            className="h-full bg-white"
+                            className="h-full bg-[#F5F2EB]"
                             style={{ width: `${technicals.range_52w_pct}%` }}
                           />
                           <span
-                            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[5px] h-[9px] bg-[#FF5500]"
+                            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[6px] h-[12px] bg-[#FF4F00]"
                             style={{ left: `${technicals.range_52w_pct}%` }}
                           />
                         </>
@@ -606,79 +948,91 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                     </div>
                   </div>
                 ) : (
-                  <div className="text-[15px] text-[#767b85]">N/A</div>
+                  <div className="text-[15px] text-[#7C8391]">N/A</div>
                 )}
               </div>
 
               <div className="p-5 sm:px-6">
-                <div className="text-[13px] text-[#767b85] mb-1.5">RSI (14)</div>
+                <div className="text-[12.5px] text-[#7C8391] mb-2">RSI (14)</div>
                 {technicalsLoading ? (
-                  <div className="h-6 w-20 bg-white/[0.05] animate-pulse" />
+                  <div className="h-6 w-20 ravee-skeleton" />
                 ) : technicals?.rsi_14 != null ? (
-                  <div className="flex items-baseline gap-2 tabular-nums">
-                    <span className="text-[18px] font-semibold text-white">
-                      {technicals.rsi_14.toFixed(1)}
-                    </span>
-                    {technicals.rsi_signal && (
-                      <span
-                        className={`text-[12px] font-semibold ${
-                          technicals.rsi_signal === 'Oversold'
-                            ? 'text-[#00E676]'
-                            : technicals.rsi_signal === 'Overbought'
-                              ? 'text-[#FF5500]'
-                              : 'text-[#a8adb8]'
-                        }`}
-                      >
-                        {technicals.rsi_signal}
+                  <div>
+                    <div className="flex items-baseline gap-2 tabular-nums mb-2">
+                      <span className="text-[18px] font-semibold text-[#F5F5F7]">
+                        {technicals.rsi_14.toFixed(1)}
                       </span>
-                    )}
+                      {technicals.rsi_signal && (
+                        <span
+                          className={`text-[12px] font-semibold ${
+                            technicals.rsi_signal === 'Oversold'
+                              ? 'text-[#00DC82]'
+                              : technicals.rsi_signal === 'Overbought'
+                                ? 'text-[#FF4F00]'
+                                : 'text-[#A1A7B3]'
+                          }`}
+                        >
+                          {technicals.rsi_signal}
+                        </span>
+                      )}
+                    </div>
+                    <div className="relative h-[4px] w-full bg-white/[0.12]">
+                      <div
+                        className="absolute inset-y-0 left-[30%] right-[30%] bg-white/[0.18]"
+                        aria-hidden="true"
+                      />
+                      <span
+                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[5px] h-[10px] bg-[#FF4F00]"
+                        style={{ left: `${Math.min(100, Math.max(0, technicals.rsi_14))}%` }}
+                      />
+                    </div>
                   </div>
                 ) : (
-                  <div className="text-[15px] text-[#767b85]">N/A</div>
+                  <div className="text-[15px] text-[#7C8391]">N/A</div>
                 )}
               </div>
 
               <div className="p-5 sm:px-6">
-                <div className="text-[13px] text-[#767b85] mb-1.5">Trend</div>
+                <div className="text-[12.5px] text-[#7C8391] mb-2">Trend</div>
                 {technicalsLoading ? (
-                  <div className="h-6 w-24 bg-white/[0.05] animate-pulse" />
+                  <div className="h-6 w-24 ravee-skeleton" />
                 ) : technicals?.trend_label ? (
                   <div>
                     <div
                       className={`text-[15px] font-semibold ${
-                        technicals.trend_positive ? 'text-[#00E676]' : 'text-[#FF3B30]'
+                        technicals.trend_positive ? 'text-[#00DC82]' : 'text-[#FF453A]'
                       }`}
                     >
                       {technicals.trend_label}
                     </div>
                     {(technicals.sma_200 ?? technicals.sma_50) != null && (
-                      <div className="text-[12px] text-[#767b85] tabular-nums mt-0.5">
+                      <div className="text-[12px] text-[#7C8391] tabular-nums mt-1">
                         MA {formatPrice(technicals.sma_200 ?? technicals.sma_50)}
                       </div>
                     )}
                   </div>
                 ) : (
-                  <div className="text-[15px] text-[#767b85]">N/A</div>
+                  <div className="text-[15px] text-[#7C8391]">N/A</div>
                 )}
               </div>
 
               <div className="p-5 sm:px-6">
-                <div className="text-[13px] text-[#767b85] mb-1.5">Volatility (30D)</div>
+                <div className="text-[12.5px] text-[#7C8391] mb-2">Volatility (30D)</div>
                 {technicalsLoading ? (
-                  <div className="h-6 w-20 bg-white/[0.05] animate-pulse" />
+                  <div className="h-6 w-20 ravee-skeleton" />
                 ) : technicals?.volatility_30d != null ? (
                   <div className="flex items-baseline gap-2 tabular-nums">
-                    <span className="text-[18px] font-semibold text-white">
+                    <span className="text-[18px] font-semibold text-[#F5F5F7]">
                       {technicals.volatility_30d.toFixed(0)}%
                     </span>
                     {technicals.volatility_label && (
                       <span
                         className={`text-[12px] font-semibold ${
                           technicals.volatility_label === 'High'
-                            ? 'text-[#FF5500]'
+                            ? 'text-[#FF4F00]'
                             : technicals.volatility_label === 'Low'
-                              ? 'text-[#00E676]'
-                              : 'text-[#a8adb8]'
+                              ? 'text-[#00DC82]'
+                              : 'text-[#A1A7B3]'
                         }`}
                       >
                         {technicals.volatility_label}
@@ -686,50 +1040,54 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                     )}
                   </div>
                 ) : (
-                  <div className="text-[15px] text-[#767b85]">N/A</div>
+                  <div className="text-[15px] text-[#7C8391]">N/A</div>
                 )}
               </div>
             </div>
 
-            {/* Row 2: 1Y Return, 30D Return, 7D Return, 24h Volume */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 border-t border-white/[0.14] divide-y sm:divide-y-0 divide-x divide-white/[0.14]">
+            {/* Row 2 */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 border-t border-white/[0.11] divide-y sm:divide-y-0 divide-x divide-white/[0.11]">
               <div className="p-5 sm:px-8">
-                <div className="text-[13px] text-[#767b85] mb-1">
-                  {technicals && technicals.days_available < 300 ? 'Period return' : '1Y return'}
+                <div className="text-[12.5px] text-[#7C8391] mb-1">
+                  {technicals && technicals.days_available < 300
+                    ? 'Period return'
+                    : '1Y return'}
                 </div>
                 <div
                   className={`text-[15px] font-semibold tabular-nums ${
                     technicals?.return_1y == null
-                      ? 'text-[#767b85]'
+                      ? 'text-[#7C8391]'
                       : technicals.return_1y >= 0
-                        ? 'text-[#00E676]'
-                        : 'text-[#FF3B30]'
+                        ? 'text-[#00DC82]'
+                        : 'text-[#FF453A]'
                   }`}
                 >
-                  {technicalsLoading ? '...' : formatPercent(technicals?.return_1y)}
+                  {technicalsLoading ? '…' : formatPercent(technicals?.return_1y)}
                 </div>
               </div>
 
               <div className="p-5 sm:px-6">
-                <div className="text-[13px] text-[#767b85] mb-1">30D return</div>
+                <div className="text-[12.5px] text-[#7C8391] mb-1">30D return</div>
                 <div
                   className={`text-[15px] font-semibold tabular-nums ${
                     technicals?.return_30d == null
-                      ? 'text-[#767b85]'
+                      ? 'text-[#7C8391]'
                       : technicals.return_30d >= 0
-                        ? 'text-[#00E676]'
-                        : 'text-[#FF3B30]'
+                        ? 'text-[#00DC82]'
+                        : 'text-[#FF453A]'
                   }`}
                 >
-                  {technicalsLoading ? '...' : formatPercent(technicals?.return_30d)}
+                  {technicalsLoading ? '…' : formatPercent(technicals?.return_30d)}
                 </div>
               </div>
 
               <div className="p-5 sm:px-6">
-                <div className="text-[13px] text-[#767b85] mb-1">7D return</div>
+                <div className="text-[12.5px] text-[#7C8391] mb-1">7D return</div>
                 <div
                   className={`text-[15px] font-semibold tabular-nums ${
-                    (asset.price_change_7d ?? 0) >= 0 ? 'text-[#00E676]' : 'text-[#FF3B30]'
+                    (asset.price_change_7d ?? 0) >= 0
+                      ? 'text-[#00DC82]'
+                      : 'text-[#FF453A]'
                   }`}
                 >
                   {formatPercent(asset.price_change_7d)}
@@ -737,86 +1095,110 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
               </div>
 
               <div className="p-5 sm:px-6">
-                <div className="text-[13px] text-[#767b85] mb-1">24h volume</div>
-                <div className="text-[15px] font-semibold tabular-nums text-white">
+                <div className="text-[12.5px] text-[#7C8391] mb-1">24h volume</div>
+                <div className="text-[15px] font-semibold tabular-nums text-[#F5F5F7]">
                   {formatCompactUsd(asset.volume_24h)}
                 </div>
               </div>
             </div>
           </section>
 
-          {/* Compare Providers */}
+          {/* Provider Comparison & Execution Quality */}
           {providerComparison.length > 0 && (
             <section>
-              <div className="px-5 sm:px-8 py-4 border-b border-white/[0.14]">
-                <h2 className="text-[15px] font-semibold text-white">
-                  Compare providers for {asset.underlying_ticker}
-                </h2>
-                <p className="text-[13px] text-[#767b85] mt-0.5">
-                  Compare live prices and market depth across providers before you buy.
-                </p>
+              <div className="px-5 sm:px-8 py-4 te-panel-header flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-pixel text-[15px] font-bold text-[#F5F5F7]">
+                    Compare issuers for {asset.underlying_ticker}
+                  </h2>
+                  <p className="text-[13px] text-[#A1A7B3] mt-0.5">
+                    Ranked by Solana DEX execution score (liquidity depth, 24h DEX activity, and quote efficiency).
+                  </p>
+                </div>
               </div>
 
               <div className="divide-y divide-white/[0.08]">
                 {providerComparison.map(
-                  ({ item, isCurrent, isBestPrice, isDeepestLiq, diffPct }) => {
+                  ({ item, isCurrent, isBestPrice, exec, diffPct }) => {
                     const itemClean = getCleanAssetDisplay(item);
                     return (
                       <button
                         key={item.coingecko_id}
                         type="button"
                         onClick={() => handleSelectVariant(item.coingecko_id)}
-                        className={`w-full text-left block px-5 sm:px-8 py-4 transition-colors cursor-pointer ${
-                          isCurrent ? 'bg-white/[0.06]' : 'hover:bg-white/[0.04]'
+                        className={`relative w-full text-left block px-5 sm:px-8 py-4 transition-colors cursor-pointer ${
+                          isCurrent
+                            ? 'bg-[#111317]'
+                            : 'bg-[#060607] hover:bg-[#0B0C0E]'
                         }`}
                       >
+                        {isCurrent && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute inset-y-0 left-0 w-[3px] bg-[#FF4F00]"
+                          />
+                        )}
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                           <div className="flex items-center gap-3 min-w-0">
                             <AssetAvatar
                               src={item.image_url}
                               symbol={item.symbol}
                               name={item.name}
-                              size={30}
+                              size={32}
                             />
                             <div className="min-w-0">
                               <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-[15px] font-semibold text-white">
+                                <span className="text-[15px] font-semibold text-[#F5F5F7]">
                                   {itemClean.providerShort}
                                 </span>
-                                <span className="text-[12px] text-[#767b85] uppercase">
+                                <span className="text-[12px] text-[#7C8391] uppercase font-medium">
                                   {item.symbol}
                                 </span>
-                                {isBestPrice && (
-                                  <span className="text-[13px] font-semibold text-[#00E676]">
-                                    · Lowest price
+                                {exec?.verdict === 'preferred' && (
+                                  <span className="px-1.5 py-0.5 bg-[#FF4F00]/15 border border-[#FF4F00]/40 text-[#FF4F00] text-[11px] font-semibold">
+                                    Preferred execution
                                   </span>
                                 )}
-                                {isDeepestLiq && (
-                                  <span className="text-[13px] font-semibold text-[#FF5500]">
-                                    · Most liquid
+                                {isBestPrice && (
+                                  <span className="px-1.5 py-0.5 bg-[#00DC82]/12 border border-[#00DC82]/35 text-[#00DC82] text-[11px] font-semibold">
+                                    Lowest quote
+                                  </span>
+                                )}
+                                {exec?.verdict === 'thin_liquidity' && (
+                                  <span className="px-1.5 py-0.5 bg-[#F5B800]/12 border border-[#F5B800]/35 text-[#F5B800] text-[11px] font-semibold">
+                                    Thin depth
                                   </span>
                                 )}
                               </div>
+                              {exec && (
+                                <div className="flex items-center gap-2.5 mt-1 text-[12px] text-[#7C8391]">
+                                  <span className="tabular-nums text-[#A1A7B3]">
+                                    Score {exec.score}/100
+                                  </span>
+                                  <span>·</span>
+                                  <span className="truncate">{exec.reason}</span>
+                                </div>
+                              )}
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-6 tabular-nums">
-                            <div className="text-right">
-                              <div className="text-[15px] font-semibold text-white">
+                          <div className="flex items-center justify-between sm:justify-end gap-5 tabular-nums">
+                            <div className="sm:text-right">
+                              <div className="text-[15px] font-semibold text-[#F5F5F7]">
                                 {formatPrice(item.price_usd)}
                               </div>
-                              <div className="text-[13px] text-[#a8adb8]">
+                              <div className="text-[12.5px] text-[#A1A7B3]">
                                 {isCurrent
-                                  ? 'Currently viewing'
+                                  ? 'Selected'
                                   : diffPct < 0
-                                    ? `${Math.abs(diffPct).toFixed(2)}% cheaper`
+                                    ? `${Math.abs(diffPct).toFixed(2)}% lower`
                                     : diffPct > 0
                                       ? `${diffPct.toFixed(2)}% higher`
-                                      : 'Same price'}
+                                      : 'Equal quote'}
                               </div>
                             </div>
 
-                            <LiquidityMeter liquidityUsd={item.dex_liquidity_usd} />
+                            <LiquidityMeter liquidityUsd={item.dex_liquidity_usd} showTier />
                           </div>
                         </div>
                       </button>
@@ -827,34 +1209,58 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
             </section>
           )}
 
-          {/* Quiet On-chain Details at the very bottom */}
-          <section className="px-5 sm:px-8 py-5">
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-              <h2 className="text-[12px] font-semibold text-[#767b85]">
-                On-chain details ({clean.rawSymbol})
+          {/* On-Chain & Backing Verification */}
+          <section className="px-5 sm:px-8 py-6 bg-[#08090B]">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <h2 className="font-pixel text-[14px] font-bold text-[#F5F5F7]">
+                On-chain &amp; backing details
               </h2>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-[#767b85] tabular-nums">
-                <span>Token cap {formatCompactUsd(asset.market_cap)}</span>
-                <span>·</span>
-                <span>DEX depth {formatCompactUsd(asset.dex_liquidity_usd)}</span>
-                <span>·</span>
-                <span>{formatDexName(asset.top_dex_name)}</span>
-                <span>·</span>
-                <span>Supply {formatNumber(asset.circulating_supply)}</span>
+              <span className="text-[12px] text-[#7C8391]">
+                Token {clean.rawSymbol} · Issuer {asset.issuer}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4 text-[13px] tabular-nums">
+              <div className="p-3 bg-[#0B0C0E] border border-white/[0.1]">
+                <div className="text-[12px] text-[#7C8391]">Token market cap</div>
+                <div className="text-[#F5F5F7] font-semibold mt-0.5">
+                  {formatCompactUsd(asset.market_cap)}
+                </div>
+              </div>
+              <div className="p-3 bg-[#0B0C0E] border border-white/[0.1]">
+                <div className="text-[12px] text-[#7C8391]">Solana DEX depth</div>
+                <div className="text-[#F5F5F7] font-semibold mt-0.5">
+                  {formatCompactUsd(asset.dex_liquidity_usd)}
+                </div>
+              </div>
+              <div className="p-3 bg-[#0B0C0E] border border-white/[0.1]">
+                <div className="text-[12px] text-[#7C8391]">Primary DEX venue</div>
+                <div className="text-[#F5F5F7] font-semibold mt-0.5">
+                  {formatDexName(asset.top_dex_name)}
+                </div>
+              </div>
+              <div className="p-3 bg-[#0B0C0E] border border-white/[0.1]">
+                <div className="text-[12px] text-[#7C8391]">Circulating supply</div>
+                <div className="text-[#F5F5F7] font-semibold mt-0.5">
+                  {formatNumber(asset.circulating_supply)}
+                </div>
               </div>
             </div>
+
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => void handleCopyMint()}
-                className="te-dashed-slot inline-flex items-center gap-2 px-3 py-1.5 text-[12px] text-[#a8adb8] hover:text-white cursor-pointer"
+                className="te-dashed-slot inline-flex items-center gap-2 px-3 py-1.5 text-[12px] text-[#A1A7B3] hover:text-[#F5F5F7] cursor-pointer"
               >
-                <span className="text-[#767b85]">Token ID:</span>
-                <span className="tabular-nums">{shortAddress(asset.solana_mint, 6)}</span>
+                <span className="text-[#7C8391]">Mint:</span>
+                <span className="tabular-nums font-medium">
+                  {shortAddress(asset.solana_mint, 6)}
+                </span>
                 {copiedMint ? (
-                  <Check className="w-3 h-3 text-[#00E676]" />
+                  <Check className="w-3.5 h-3.5 text-[#00DC82]" />
                 ) : (
-                  <Copy className="w-3 h-3 text-[#767b85]" />
+                  <Copy className="w-3.5 h-3.5 text-[#7C8391]" />
                 )}
               </button>
 
@@ -862,174 +1268,382 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                 href={solscanUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] text-[#a8adb8]"
+                className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] text-[#A1A7B3]"
               >
-                Solana explorer <ExternalLink className="w-3 h-3" />
+                Solscan explorer <ExternalLink className="w-3 h-3" />
               </a>
 
               <a
                 href={geckoTerminalUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] text-[#a8adb8]"
+                className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] text-[#A1A7B3]"
               >
-                Pool analytics <ExternalLink className="w-3 h-3" />
+                GeckoTerminal pool <ExternalLink className="w-3 h-3" />
               </a>
             </div>
           </section>
         </div>
 
-        {/* Right Order, Prediction Markets & News Column */}
-        <aside className="lg:col-span-4 border-t lg:border-t-0 lg:border-l border-white/[0.14]">
+        {/* Right Column: Desktop Trade Ticket, Prediction Markets & News */}
+        <aside className="lg:col-span-4 border-t lg:border-t-0 lg:border-l border-white/[0.11] bg-[#060607]">
+          <div className="hidden lg:block border-b border-white/[0.11]">
+            {renderTradeTicket()}
+          </div>
+
+          {/* Prediction Markets */}
+          <div className="border-b border-white/[0.11]">
+            <div className="px-5 sm:px-6 py-3.5 te-panel-header flex items-center justify-between">
+              <h3 className="font-pixel text-[14px] font-bold text-[#F5F5F7]">
+                Prediction markets
+              </h3>
+              <span className="text-[12px] text-[#7C8391]">
+                {predictions[0]?.match_type === 'macro' ? 'Macro' : 'Live'}
+              </span>
+            </div>
+
+            {predictionsLoading ? (
+              <div className="p-6 space-y-4">
+                <div className="h-14 ravee-skeleton" />
+                <div className="h-14 ravee-skeleton" />
+              </div>
+            ) : predictions.length === 0 ? (
+              <div className="px-6 py-7 text-[13px] text-[#7C8391]">
+                No active Solana prediction markets found for {clean.displayName}.
+              </div>
+            ) : (
+              <div className="divide-y divide-white/[0.08]">
+                {predictions.map((pm) => (
+                  <PredictionMarketCard key={pm.market_id} market={pm} />
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Latest News */}
           <div>
-            {/* Crisp Dark Order Header so the Buy CTA is the sole orange hero */}
-            <div className="px-6 py-4 bg-[#0A0A0A] border-b border-white/[0.14] flex items-center justify-between">
-              <h2 className="font-pixel text-[15px] font-bold text-white">Buy {clean.displaySymbol}</h2>
-              <span className="text-[12px] text-[#a8adb8]">via {clean.providerShort}</span>
+            <div className="px-5 sm:px-6 py-3.5 te-panel-header flex items-center justify-between">
+              <h3 className="font-pixel text-[14px] font-bold text-[#F5F5F7]">
+                Latest news
+              </h3>
+              <span className="text-[12px] text-[#7C8391]">{clean.displaySymbol}</span>
             </div>
 
-            <div className="p-6">
-              {cheaperPeer && (
-                <button
-                  type="button"
-                  onClick={() => handleSelectVariant(cheaperPeer.peer.coingecko_id)}
-                  className="w-full mb-4 px-3.5 py-2.5 border border-[#FF5500] bg-black hover:bg-[#FF5500] text-white hover:text-black flex items-center justify-between text-[13px] font-semibold transition-colors group cursor-pointer"
-                >
-                  <span>
-                    {getCleanAssetDisplay(cheaperPeer.peer).providerShort} is{' '}
-                    {cheaperPeer.savePct.toFixed(2)}% cheaper
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-[#FF5500] group-hover:text-black">
-                    Switch <ArrowUpRight className="w-3.5 h-3.5" />
-                  </span>
-                </button>
-              )}
-              {/* Dashed Order Input Slot */}
-              <div className="te-dashed-slot p-4 mb-2.5">
-                <div className="flex items-center justify-between text-[13px] text-[#767b85] mb-1.5">
-                  <label htmlFor="order-usd-input">Amount (USD)</label>
-                  <span className="tabular-nums">
-                    {formatPrice(asset.price_usd)} / share
-                  </span>
-                </div>
-                <div className="flex items-center gap-1">
-                  <span className="font-pixel text-[26px] text-[#767b85]">$</span>
-                  <input
-                    id="order-usd-input"
-                    type="text"
-                    inputMode="decimal"
-                    value={usdInput}
-                    onChange={(e) => {
-                      const cleaned = e.target.value.replace(/[^0-9.]/g, '');
-                      setUsdInput(cleaned);
-                    }}
-                    placeholder="0"
-                    className="w-full bg-transparent font-pixel text-[30px] text-white focus:outline-none"
-                  />
-                </div>
+            {newsLoading ? (
+              <div className="p-6 space-y-4">
+                <div className="h-12 ravee-skeleton" />
+                <div className="h-12 ravee-skeleton" />
               </div>
-
-              {/* Quiet, De-emphasized Estimated Shares */}
-              <div className="flex items-center justify-between px-0.5 mb-4 text-[11px] text-[#525761] tabular-nums">
-                <span>Est. shares</span>
-                <span>
-                  {estShares !== null
-                    ? `${estShares.toFixed(estShares >= 1 ? 4 : 6)} ${clean.displaySymbol}`
-                    : `0 ${clean.displaySymbol}`}
-                </span>
+            ) : newsItems.length === 0 ? (
+              <div className="px-6 py-7 text-[13px] text-[#7C8391]">
+                No recent headlines found for {clean.displayName}.
               </div>
-
-              {/* Primary Solid Orange Action Block */}
-              <a
-                href={jupiterUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="te-btn-orange w-full py-3.5 px-5 text-[15px] font-bold flex items-center justify-center gap-2"
-              >
-                <span>
-                  {validUsd > 0
-                    ? `Buy $${validUsd.toLocaleString('en-US')} of ${clean.displaySymbol}`
-                    : `Buy ${clean.displaySymbol}`}
-                </span>
-                <ArrowUpRight className="w-4 h-4" />
-              </a>
-
-              <p className="mt-3 text-center text-[13px] text-[#767b85]">
-                0% Ravee fee · Instant Solana settlement
-              </p>
-            </div>
-
-            {/* Related Solana-Native Prediction Markets */}
-            <div className="border-t border-dashed border-white/[0.22]">
-              <div className="px-6 py-3.5 border-b border-white/[0.14] flex items-center justify-between">
-                <h3 className="font-pixel text-[13px] text-white">Prediction markets</h3>
-                <span className="text-[12px] text-[#767b85]">
-                  {predictions[0]?.match_type === 'macro' ? 'Macro' : 'Live'}
-                </span>
+            ) : (
+              <div className="divide-y divide-white/[0.08]">
+                {newsItems.map((item) => (
+                  <a
+                    key={item.id}
+                    href={item.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block px-5 sm:px-6 py-4 hover:bg-[#0B0C0E] transition-colors group"
+                  >
+                    <div className="text-[14px] font-medium text-[#F5F5F7] group-hover:text-[#FF4F00] leading-snug transition-colors mb-2 line-clamp-3">
+                      {item.title}
+                    </div>
+                    <div className="flex items-center justify-between text-[12px] text-[#7C8391]">
+                      <span className="truncate max-w-[180px]">{item.source}</span>
+                      <span className="inline-flex items-center gap-1 shrink-0 tabular-nums group-hover:text-[#F5F5F7] transition-colors">
+                        {formatRelativeTime(item.published_at)}
+                        <ArrowUpRight className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
+                  </a>
+                ))}
               </div>
-
-              {predictionsLoading ? (
-                <div className="p-6 space-y-4">
-                  <div className="h-14 bg-white/[0.04] animate-pulse" />
-                  <div className="h-14 bg-white/[0.04] animate-pulse" />
-                </div>
-              ) : predictions.length === 0 ? (
-                <div className="px-6 py-7 text-[13px] text-[#767b85]">
-                  No active Solana prediction markets found for {clean.displayName}.
-                </div>
-              ) : (
-                <div className="divide-y divide-white/[0.12]">
-                  {predictions.map((pm) => (
-                    <PredictionMarketCard key={pm.market_id} market={pm} />
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Related Live News */}
-            <div className="border-t border-white/[0.14]">
-              <div className="px-6 py-3.5 border-b border-white/[0.14] flex items-center justify-between">
-                <h3 className="font-pixel text-[13px] text-white">Latest news</h3>
-                <span className="text-[12px] text-[#767b85]">{clean.displaySymbol}</span>
-              </div>
-
-              {newsLoading ? (
-                <div className="p-6 space-y-4">
-                  <div className="h-12 bg-white/[0.04] animate-pulse" />
-                  <div className="h-12 bg-white/[0.04] animate-pulse" />
-                </div>
-              ) : newsItems.length === 0 ? (
-                <div className="px-6 py-7 text-[13px] text-[#767b85]">
-                  No recent headlines found for {clean.displayName}.
-                </div>
-              ) : (
-                <div className="divide-y divide-white/[0.12]">
-                  {newsItems.map((item) => (
-                    <a
-                      key={item.id}
-                      href={item.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="block px-6 py-4 hover:bg-white/[0.04] transition-colors group"
-                    >
-                      <div className="text-[14px] font-medium text-white group-hover:text-[#FF5500] leading-snug transition-colors mb-2 line-clamp-3">
-                        {item.title}
-                      </div>
-                      <div className="flex items-center justify-between text-[12px] text-[#767b85]">
-                        <span className="truncate max-w-[180px]">{item.source}</span>
-                        <span className="inline-flex items-center gap-1 shrink-0 tabular-nums group-hover:text-white transition-colors">
-                          {formatRelativeTime(item.published_at)}
-                          <ArrowUpRight className="w-3.5 h-3.5" />
-                        </span>
-                      </div>
-                    </a>
-                  ))}
-                </div>
-              )}
-            </div>
+            )}
           </div>
         </aside>
       </div>
+
+      {/* Mobile Sticky Trade Bar above Bottom Nav */}
+      <div
+        style={{ bottom: 'calc(54px + env(safe-area-inset-bottom, 0px))' }}
+        className="lg:hidden fixed inset-x-0 z-30 bg-[#0B0C0E]/96 backdrop-blur-md border-t border-white/[0.14] px-4 py-2.5 flex items-center justify-between gap-3"
+      >
+        <div className="min-w-0 tabular-nums">
+          <div className="text-[12px] text-[#7C8391] truncate">
+            {clean.displaySymbol} · {clean.providerShort}
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="font-pixel text-[17px] font-bold text-[#F5F5F7]">
+              {formatPrice(asset.price_usd)}
+            </span>
+            <span
+              className={`text-[12px] font-semibold ${
+                (asset.price_change_24h ?? 0) >= 0
+                  ? 'text-[#00DC82]'
+                  : 'text-[#FF453A]'
+              }`}
+            >
+              {formatPercent(asset.price_change_24h)}
+            </span>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setMobileTradeOpen(true)}
+          className="te-btn-orange min-h-[42px] px-5 py-2.5 text-[13.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+        >
+          <span>Trade {clean.displaySymbol}</span>
+          <ArrowUpRight className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Mobile Trade Sheet */}
+      <ModalDialog
+        open={mobileTradeOpen}
+        onClose={() => setMobileTradeOpen(false)}
+        ariaLabel={`Trade ${clean.displaySymbol}`}
+        variant="sheet"
+        maxWidthClass="max-w-[480px]"
+      >
+        <div className="w-full bg-[#060607] border border-white/[0.22] shadow-2xl overflow-hidden">
+          <div className="flex items-center justify-between px-5 py-3 border-b border-white/[0.11] bg-[#08090B]">
+            <span className="font-pixel text-[14px] font-bold text-[#F5F5F7]">
+              Trade {clean.displayName}
+            </span>
+            <button
+              type="button"
+              onClick={() => setMobileTradeOpen(false)}
+              aria-label="Close trade sheet"
+              className="p-1.5 text-[#A1A7B3] hover:text-[#F5F5F7] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          {renderTradeTicket()}
+        </div>
+      </ModalDialog>
+
+      {/* Order Review & Confirmation Modal */}
+      <ModalDialog
+        open={reviewOpen}
+        onClose={() => setReviewOpen(false)}
+        ariaLabel="Review swap order"
+        maxWidthClass="max-w-[460px]"
+      >
+        <div className="w-full bg-[#060607] border border-white/[0.22] shadow-[0_24px_64px_rgba(0,0,0,0.85)] overflow-hidden">
+          <div className="px-5 py-4 bg-[#FF4F00] text-[#060607] flex items-center justify-between">
+            <h2 className="font-pixel text-[15px] font-bold">
+              {swapTxSignature
+                ? 'Swap Confirmed on Solana'
+                : tradeSide === 'buy'
+                  ? `Confirm Buy · ${clean.displaySymbol}`
+                  : `Confirm Sell · ${clean.displaySymbol}`}
+            </h2>
+            <button
+              type="button"
+              onClick={() => setReviewOpen(false)}
+              aria-label="Close order review"
+              className="p-1 hover:bg-black/15 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="p-5 sm:p-6 space-y-4">
+            {swapTxSignature ? (
+              <>
+                <div className="p-4 bg-[#00DC82]/10 border border-[#00DC82]/35 flex items-start gap-3">
+                  <Check className="w-5 h-5 text-[#00DC82] shrink-0 mt-0.5" />
+                  <div className="text-[13.5px] text-[#F5F5F7] leading-relaxed">
+                    Your {tradeSide === 'buy' ? 'buy' : 'sell'} order for{' '}
+                    <span className="font-semibold">
+                      {clean.displayName} ({clean.rawSymbol})
+                    </span>{' '}
+                    landed on Solana via Jupiter.
+                  </div>
+                </div>
+
+                <div className="p-3 bg-[#0B0C0E] border border-white/[0.12] flex items-center justify-between text-[12.5px] tabular-nums">
+                  <span className="text-[#7C8391]">Signature</span>
+                  <span className="text-[#F5F5F7] font-mono">
+                    {shortAddress(swapTxSignature, 8)}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-2.5">
+                  <a
+                    href={`https://solscan.io/tx/${swapTxSignature}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="te-btn-outline flex-1 py-2.5 px-4 text-[13px] font-semibold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <span>View Transaction on Solscan</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setReviewOpen(false)}
+                    className="te-btn-white py-2.5 px-5 text-[13px] font-bold cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="p-4 bg-[#0B0C0E] border border-white/[0.12] divide-y divide-white/[0.08] text-[13.5px] tabular-nums">
+                  <div className="pb-3 flex items-center justify-between">
+                    <span className="text-[#7C8391]">Side</span>
+                    <span className="font-bold uppercase text-[#F5F5F7]">
+                      {tradeSide === 'buy' ? 'Buy (USDC → RWA)' : 'Sell (RWA → USDC)'}
+                    </span>
+                  </div>
+                  <div className="py-3 flex items-center justify-between">
+                    <span className="text-[#7C8391]">Asset &amp; issuer</span>
+                    <span className="font-semibold text-[#F5F5F7]">
+                      {clean.rawSymbol} · {clean.providerShort}
+                    </span>
+                  </div>
+                  <div className="py-3 flex items-center justify-between">
+                    <span className="text-[#7C8391]">
+                      {tradeSide === 'buy' ? 'Pay' : 'Sell'}
+                    </span>
+                    <span className="font-semibold text-[#F5F5F7]">
+                      {tradeSide === 'buy'
+                        ? `$${validInput.toLocaleString('en-US')} USDC`
+                        : `${validInput} ${clean.rawSymbol}`}
+                    </span>
+                  </div>
+                  <div className="py-3 flex items-center justify-between gap-2">
+                    <span className="text-[#7C8391] inline-flex items-center gap-1.5">
+                      <span>{swapQuote ? 'Live Jupiter quote' : 'Estimated output'}</span>
+                      <button
+                        type="button"
+                        onClick={() => void fetchSwapQuote()}
+                        disabled={quoteLoading}
+                        title="Refresh live quote"
+                        className="text-[#7C8391] hover:text-[#F5F5F7] cursor-pointer disabled:opacity-40"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${quoteLoading ? 'animate-spin' : ''}`} />
+                      </button>
+                    </span>
+                    <span className="font-pixel text-[16px] font-bold text-[#FF4F00]">
+                      {quoteLoading ? (
+                        <span className="inline-flex items-center gap-1.5 text-[13px] text-[#A1A7B3] font-sans">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          Quoting...
+                        </span>
+                      ) : swapQuote && swapQuote.outAmountUi > 0 ? (
+                        tradeSide === 'buy'
+                          ? `${swapQuote.outAmountUi.toFixed(swapQuote.outAmountUi >= 1 ? 4 : 6)} ${clean.rawSymbol}`
+                          : formatPrice(swapQuote.outAmountUi)
+                      ) : tradeSide === 'buy' ? (
+                        `${estShares.toFixed(estShares >= 1 ? 4 : 6)} ${clean.rawSymbol}`
+                      ) : (
+                        formatPrice(estUsdc)
+                      )}
+                    </span>
+                  </div>
+                  {swapQuote && (
+                    <div className="py-3 flex items-center justify-between text-[12.5px]">
+                      <span className="text-[#7C8391]">Route &amp; impact</span>
+                      <span className="text-[#A1A7B3]">
+                        {swapQuote.routeLabels.length > 0
+                          ? swapQuote.routeLabels.join(' → ')
+                          : (swapQuote.router ?? 'Jupiter V2')}
+                        {swapQuote.priceImpactPct !== null
+                          ? ` · ${swapQuote.priceImpactPct.toFixed(2)}%`
+                          : ''}
+                        {swapQuote.gasless ? ' · Gasless' : ''}
+                      </span>
+                    </div>
+                  )}
+                  <div className="pt-3 flex items-center justify-between">
+                    <span className="text-[#7C8391]">Solana mint</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyMint()}
+                      className="inline-flex items-center gap-1.5 text-[#A1A7B3] hover:text-[#F5F5F7] cursor-pointer"
+                    >
+                      <span>{shortAddress(asset.solana_mint, 5)}</span>
+                      {copiedMint ? (
+                        <Check className="w-3.5 h-3.5 text-[#00DC82]" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {swapError && (
+                  <div className="px-3.5 py-2.5 border border-[#FF453A]/40 bg-[#FF453A]/10 text-[12.5px] text-[#FF453A]">
+                    {swapError}
+                  </div>
+                )}
+
+                {isThinPool && (
+                  <div className="px-3.5 py-2.5 border border-[#F5B800]/40 bg-[#F5B800]/10 flex items-start gap-2 text-[12.5px] text-[#F5B800]">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>
+                      Pool liquidity is {formatCompactUsd(asset.dex_liquidity_usd)}. Verify price impact before signing.
+                    </span>
+                  </div>
+                )}
+
+                <div className="flex items-start gap-2 text-[12px] text-[#A1A7B3] leading-relaxed">
+                  <ShieldCheck className="w-4 h-4 text-[#00DC82] shrink-0 mt-0.5" />
+                  <span>
+                    Ravee charges 0% fee. Non-custodial execution via Jupiter Swap V2 with managed Solana transaction landing.
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setReviewOpen(false)}
+                    className="te-btn-outline px-4 py-3 text-[13.5px] font-semibold cursor-pointer"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    disabled={swapExecuting || quoteLoading}
+                    onClick={() => void handleExecuteSwap()}
+                    className="te-btn-orange flex-1 py-3 px-5 text-[14px] font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    {swapExecuting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Signing &amp; Executing...</span>
+                      </>
+                    ) : !connected ? (
+                      <span>Connect Wallet to Swap</span>
+                    ) : (
+                      <span>Sign &amp; Execute Swap</span>
+                    )}
+                  </button>
+                </div>
+
+                <div className="text-center pt-0.5">
+                  <a
+                    href={jupiterUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[12px] text-[#7C8391] hover:text-[#F5F5F7] transition-colors"
+                  >
+                    <span>Or open on jup.ag</span>
+                    <ArrowUpRight className="w-3 h-3" />
+                  </a>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </ModalDialog>
     </div>
   );
 }

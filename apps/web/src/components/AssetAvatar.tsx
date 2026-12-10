@@ -11,34 +11,40 @@ interface AssetAvatarProps {
 
 export function AssetAvatar({ src, symbol, name, size = 32 }: AssetAvatarProps) {
   const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
 
-  if (!src || failed) {
-    return (
-      <div
-        style={{ width: size, height: size }}
-        className="shrink-0 rounded-full border border-white/10 bg-[#15181d] flex items-center justify-center font-mono-telemetry text-[10px] tracking-wider text-[#E8A838] select-none"
-        aria-label={name}
-      >
-        {symbol.slice(0, 3).toUpperCase()}
-      </div>
-    );
-  }
+  const monogram = symbol.slice(0, 3).toUpperCase();
 
   return (
     <div
       style={{ width: size, height: size }}
-      className="shrink-0 rounded-full overflow-hidden border border-white/10 bg-[#15181d] flex items-center justify-center"
+      className="relative shrink-0 rounded-full overflow-hidden border border-white/[0.14] bg-[#111317] flex items-center justify-center select-none"
+      aria-label={!src || failed ? name : undefined}
     >
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src={src}
-        alt={name}
-        width={size}
-        height={size}
-        loading="lazy"
-        onError={() => setFailed(true)}
-        className="w-full h-full object-cover"
-      />
+      <span
+        aria-hidden="true"
+        className={`font-pixel text-[11px] font-bold tracking-tight text-[#FF4F00] transition-opacity duration-150 ${
+          src && !failed && loaded ? 'opacity-0' : 'opacity-100'
+        }`}
+      >
+        {monogram}
+      </span>
+
+      {src && !failed && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={src}
+          alt={name}
+          width={size}
+          height={size}
+          decoding="async"
+          onLoad={() => setLoaded(true)}
+          onError={() => setFailed(true)}
+          className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-150 ${
+            loaded ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+      )}
     </div>
   );
 }

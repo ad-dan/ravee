@@ -3,8 +3,17 @@ import {
   type RwaAsset,
   type RwaPredictionMarket,
 } from '@ravee/shared';
+import { env } from './env.js';
 
 const JUP_PREDICTION_BASE = 'https://api.jup.ag/prediction/v1';
+
+function jupHeaders(extra?: Record<string, string>): Record<string, string> {
+  return {
+    Accept: 'application/json',
+    ...(env.JUPITER_API_KEY ? { 'x-api-key': env.JUPITER_API_KEY } : {}),
+    ...extra,
+  };
+}
 const CACHE_TTL_MS = 5 * 60_000;
 
 interface JupEventSummary {
@@ -40,7 +49,7 @@ async function jupFetch<T>(path: string): Promise<T | null> {
   try {
     const res = await fetch(`${JUP_PREDICTION_BASE}${path}`, {
       signal: controller.signal,
-      headers: { Accept: 'application/json' },
+      headers: jupHeaders(),
     });
     if (!res.ok) return null;
     return (await res.json()) as T;
@@ -217,10 +226,7 @@ export async function createPredictionOrder(
     const res = await fetch(`${JUP_PREDICTION_BASE}/orders`, {
       method: 'POST',
       signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
+      headers: jupHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         isBuy: true,
         isYes: input.isYes,

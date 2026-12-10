@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useId, useMemo } from 'react';
 
 interface SparklineProps {
   data: number[];
@@ -8,6 +8,7 @@ interface SparklineProps {
   width?: number;
   height?: number;
   strokeWidth?: number;
+  showFill?: boolean;
 }
 
 export function Sparkline({
@@ -15,18 +16,20 @@ export function Sparkline({
   positive,
   width = 88,
   height = 28,
-  strokeWidth = 1.35,
+  strokeWidth = 1.45,
+  showFill = true,
 }: SparklineProps) {
-  const { path, lastPoint, isUp } = useMemo(() => {
+  const gradId = useId();
+
+  const { path, areaPath, lastPoint, isUp } = useMemo(() => {
     const valid = Array.isArray(data)
       ? data.filter((v) => typeof v === 'number' && Number.isFinite(v))
       : [];
 
     if (valid.length < 2) {
-      return { path: '', lastPoint: null, isUp: positive ?? true };
+      return { path: '', areaPath: '', lastPoint: null, isUp: positive ?? true };
     }
 
-    // Downsample to at most 40 points for crisp minimal lines
     const step = valid.length > 40 ? valid.length / 40 : 1;
     const sampled: number[] = [];
     for (let i = 0; i < valid.length; i += step) {
@@ -54,17 +57,22 @@ export function Sparkline({
       .map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`)
       .join(' ');
 
+    const first = points[0];
+    const last = points[points.length - 1];
+    const area = `${d} L${last[0].toFixed(1)},${height} L${first[0].toFixed(1)},${height} Z`;
+
     const trendUp =
       positive !== undefined ? positive : sampled[sampled.length - 1] >= sampled[0];
 
     return {
       path: d,
-      lastPoint: points[points.length - 1],
+      areaPath: area,
+      lastPoint: last,
       isUp: trendUp,
     };
   }, [data, positive, width, height]);
 
-  const stroke = isUp ? '#00E676' : '#FF3B30';
+  const stroke = isUp ? '#00DC82' : '#FF453A';
 
   if (!path) {
     return (
@@ -74,7 +82,7 @@ export function Sparkline({
           y1={height / 2}
           x2={width - 2}
           y2={height / 2}
-          stroke="rgba(255,255,255,0.12)"
+          stroke="rgba(255,255,255,0.14)"
           strokeWidth="1"
           strokeDasharray="2 3"
         />
@@ -90,6 +98,15 @@ export function Sparkline({
       className="overflow-visible"
       aria-hidden="true"
     >
+      {showFill && (
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={stroke} stopOpacity="0.22" />
+            <stop offset="100%" stopColor={stroke} stopOpacity="0" />
+          </linearGradient>
+        </defs>
+      )}
+      {showFill && areaPath && <path d={areaPath} fill={`url(#${gradId})`} />}
       <path
         d={path}
         fill="none"
@@ -99,7 +116,7 @@ export function Sparkline({
         strokeLinejoin="round"
       />
       {lastPoint && (
-        <circle cx={lastPoint[0]} cy={lastPoint[1]} r="1.8" fill={stroke} />
+        <circle cx={lastPoint[0]} cy={lastPoint[1]} r="2" fill={stroke} />
       )}
     </svg>
   );

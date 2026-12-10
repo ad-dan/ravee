@@ -87,14 +87,14 @@ export function PredictionMarketCard({ market }: PredictionMarketCardProps) {
   };
 
   return (
-    <div className="px-6 py-4">
-      {/* Header row: title + external link */}
-      <div className="flex items-start justify-between gap-2 mb-1.5">
+    <div className="px-5 sm:px-6 py-4">
+      {/* Header row */}
+      <div className="flex items-start justify-between gap-2 mb-2">
         <a
           href={market.url}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-[14px] font-medium text-white hover:text-[#FF5500] leading-snug transition-colors"
+          className="text-[14px] font-medium text-[#F5F5F7] hover:text-[#FF4F00] leading-snug transition-colors"
         >
           {market.title}
         </a>
@@ -103,17 +103,17 @@ export function PredictionMarketCard({ market }: PredictionMarketCardProps) {
           target="_blank"
           rel="noopener noreferrer"
           title="Open market"
-          aria-label="Open market"
-          className="text-[#767b85] hover:text-white transition-colors shrink-0 mt-0.5"
+          aria-label="Open external prediction market"
+          className="text-[#7C8391] hover:text-[#F5F5F7] transition-colors shrink-0 mt-0.5"
         >
           <ArrowUpRight className="w-3.5 h-3.5" />
         </a>
       </div>
 
       {/* Split Yes / No Probability Bar */}
-      <div className="h-[3px] w-full bg-white/[0.1] flex mt-2.5 mb-3">
-        <div className="h-full bg-[#00E676]" style={{ width: `${market.yes_pct}%` }} />
-        <div className="h-full bg-[#FF3B30]" style={{ width: `${market.no_pct}%` }} />
+      <div className="h-[4px] w-full bg-white/[0.08] flex gap-[2px] mt-2.5 mb-3">
+        <div className="h-full bg-[#00DC82]" style={{ width: `${market.yes_pct}%` }} />
+        <div className="h-full bg-[#FF453A]" style={{ width: `${market.no_pct}%` }} />
       </div>
 
       {/* Direct Yes / No Trade Buttons */}
@@ -121,86 +121,84 @@ export function PredictionMarketCard({ market }: PredictionMarketCardProps) {
         <button
           type="button"
           onClick={() => handleToggleSide('yes')}
-          className={`py-2 px-3 text-[13px] font-semibold tabular-nums border transition-colors cursor-pointer ${
+          className={`min-h-[38px] py-2 px-3 text-[13px] font-semibold tabular-nums border transition-colors cursor-pointer ${
             selectedSide === 'yes'
-              ? 'bg-[#00E676] text-black border-[#00E676]'
-              : 'bg-black text-[#00E676] border-[#00E676]/40 hover:border-[#00E676] hover:bg-[#00E676]/10'
+              ? 'bg-[#00DC82] text-[#060607] border-[#00DC82]'
+              : 'bg-[#08090B] text-[#00DC82] border-[#00DC82]/35 hover:border-[#00DC82] hover:bg-[#00DC82]/10'
           }`}
         >
-          Buy Yes {market.yes_pct}%
+          Yes {market.yes_pct}%
         </button>
 
         <button
           type="button"
           onClick={() => handleToggleSide('no')}
-          className={`py-2 px-3 text-[13px] font-semibold tabular-nums border transition-colors cursor-pointer ${
+          className={`min-h-[38px] py-2 px-3 text-[13px] font-semibold tabular-nums border transition-colors cursor-pointer ${
             selectedSide === 'no'
-              ? 'bg-[#FF3B30] text-black border-[#FF3B30]'
-              : 'bg-black text-[#FF3B30] border-[#FF3B30]/40 hover:border-[#FF3B30] hover:bg-[#FF3B30]/10'
+              ? 'bg-[#FF453A] text-[#060607] border-[#FF453A]'
+              : 'bg-[#08090B] text-[#FF453A] border-[#FF453A]/35 hover:border-[#FF453A] hover:bg-[#FF453A]/10'
           }`}
         >
-          Buy No {market.no_pct}%
+          No {market.no_pct}%
         </button>
       </div>
 
       {market.volume_usd > 0 && !selectedSide && (
-        <div className="text-[12px] text-[#767b85] tabular-nums">
-          {formatCompactUsd(market.volume_usd)} vol
+        <div className="text-[12px] text-[#7C8391] tabular-nums">
+          {formatCompactUsd(market.volume_usd)} volume · {market.venue}
         </div>
       )}
 
-      {/* Expandable Inline Quick-Trade Drawer */}
+      {/* Expandable Inline Quick-Trade Ticket */}
       {selectedSide && (
         <div className="mt-3 pt-3 border-t border-dashed border-white/[0.2] space-y-3">
           <div className="flex items-center justify-between text-[12px]">
-            <span className="text-[#a8adb8]">
-              Order:{' '}
+            <span className="text-[#A1A7B3]">
+              Position:{' '}
               <span
                 className={`font-semibold uppercase ${
-                  selectedSide === 'yes' ? 'text-[#00E676]' : 'text-[#FF3B30]'
+                  selectedSide === 'yes' ? 'text-[#00DC82]' : 'text-[#FF453A]'
                 }`}
               >
-                {selectedSide} ({sidePct}¢)
+                {selectedSide} ({sidePct}¢ implied)
               </span>
             </span>
             <button
               type="button"
               onClick={() => setSelectedSide(null)}
-              className="text-[#767b85] hover:text-white cursor-pointer"
-              aria-label="Close trade ticket"
+              className="p-1 text-[#7C8391] hover:text-[#F5F5F7] cursor-pointer"
+              aria-label="Close prediction ticket"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          {/* Custom USDC Input + Est. Payout */}
-          <div className="flex items-center justify-between gap-3 px-3 py-2 border border-white/[0.16] bg-black">
+          <div className="flex items-center justify-between gap-3 px-3 py-2 te-dashed-slot">
             <div className="flex items-center gap-1 min-w-0">
-              <span className="text-[14px] text-[#767b85]">$</span>
+              <span className="text-[14px] text-[#7C8391]">$</span>
               <input
                 type="text"
                 inputMode="decimal"
                 value={amountInput}
                 onChange={(e) => setAmountInput(e.target.value.replace(/[^0-9.]/g, ''))}
                 aria-label="USDC amount"
-                className="w-20 bg-transparent text-[15px] font-semibold text-white tabular-nums focus:outline-none"
+                className="w-20 bg-transparent text-[15px] font-semibold text-[#F5F5F7] tabular-nums focus:outline-none"
               />
-              <span className="text-[12px] text-[#767b85]">USDC</span>
+              <span className="text-[12px] text-[#7C8391]">USDC</span>
             </div>
             <div className="text-right text-[12px] tabular-nums">
-              <span className="text-[#767b85]">Est. payout </span>
-              <span className="text-white font-semibold">
+              <span className="text-[#7C8391]">Max payout </span>
+              <span className="text-[#F5F5F7] font-semibold">
                 {estPayout > 0 ? formatPrice(estPayout) : '$0.00'}
               </span>
             </div>
           </div>
 
-          {/* Execute Button */}
           <button
             type="button"
             disabled={submitting}
             onClick={() => void handlePlaceOrder()}
-            className="te-btn-orange w-full py-2.5 px-4 text-[13px] font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+            className="te-btn-orange w-full min-h-[40px] py-2.5 px-4 text-[13px] font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
           >
             {submitting ? (
               <>
@@ -217,19 +215,19 @@ export function PredictionMarketCard({ market }: PredictionMarketCardProps) {
           </button>
 
           {errorMsg && (
-            <p className="text-[12px] text-[#FF3B30] leading-snug">{errorMsg}</p>
+            <p className="text-[12px] text-[#FF453A] leading-snug">{errorMsg}</p>
           )}
 
           {txSignature && (
-            <div className="px-3 py-2 border border-[#00E676]/40 bg-[#00E676]/10 flex items-center justify-between text-[12px]">
-              <span className="inline-flex items-center gap-1.5 text-[#00E676] font-semibold">
+            <div className="px-3 py-2 border border-[#00DC82]/40 bg-[#00DC82]/10 flex items-center justify-between text-[12px]">
+              <span className="inline-flex items-center gap-1.5 text-[#00DC82] font-semibold">
                 <Check className="w-3.5 h-3.5" /> Order submitted
               </span>
               <a
                 href={`https://solscan.io/tx/${encodeURIComponent(txSignature)}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-white hover:underline"
+                className="inline-flex items-center gap-1 text-[#F5F5F7] hover:underline"
               >
                 Solscan <ArrowUpRight className="w-3 h-3" />
               </a>

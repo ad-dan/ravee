@@ -14,6 +14,7 @@ import type {
 import { env } from './env.js';
 import { fetchCoinMarketChart } from './coingecko.js';
 import { createPredictionOrder, fetchRelatedPredictions } from './predictions.js';
+import { createJupiterSwapOrder, executeJupiterSwap } from './jupiter-swap.js';
 import { fetchRelatedNews } from './asset-news.js';
 import { computeAssetTechnicals } from './technicals.js';
 import { supabase } from './supabase.js';
@@ -379,6 +380,65 @@ app.post('/api/predictions/order', async (c) => {
 
   const result = await createPredictionOrder(parsed.data);
   if (result.error) {
+    return c.json(result, 400);
+  }
+  return c.json(result);
+});
+
+const swapOrderSchema = z.object({
+  side: z.enum(['buy', 'sell']),
+  assetMint: z.string().min(32).max(64),
+  amountUi: z.number().finite().positive().max(10_000_000),
+  taker: z.string().min(32).max(64).optional(),
+});
+
+app.post('/api/swap/order', async (c) => {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400);
+  }
+
+  const parsed = swapOrderSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      { error: parsed.error.issues[0]?.message ?? 'Invalid swap order parameters' },
+      400
+    );
+  }
+
+  const result = await createJupiterSwapOrder(parsed.data);
+  if (result.error) {
+    return c.json(result, 400);
+  }
+  return c.json(result);
+});
+
+const swapExecuteSchema = z.object({
+  signedTransaction: z.string().min(16),
+  requestId: z.string().min(1),
+  lastValidBlockHeight: z.union([z.string(), z.number()]).nullable().optional(),
+});
+
+app.post('/api/swap/execute', async (c) => {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400);
+  }
+
+  const parsed = swapExecuteSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      { error: parsed.error.issues[0]?.message ?? 'Invalid swap execute parameters' },
+      400
+    );
+  }
+
+  const result = await executeJupiterSwap(parsed.data);
+  if (result.status === 'Failed') {
     return c.json(result, 400);
   }
   return c.json(result);

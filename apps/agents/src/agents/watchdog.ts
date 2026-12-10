@@ -8,6 +8,7 @@ import {
   type RwaAsset,
 } from '@ravee/shared';
 import { supabase } from '../supabase.js';
+import { fetchRelatedPredictions } from '../predictions.js';
 
 export interface WatchdogRunResult {
   checked_assets: number;
@@ -248,6 +249,65 @@ export async function runWatchdog(): Promise<WatchdogRunResult> {
         category: asset.category,
       },
     });
+  }
+
+  // 3. Prediction Odds vs. RWA Price Alerts (Jupiter Prediction Markets)
+  const predictionWatchCandidates = groups
+    .map((g) => g.primary)
+    .filter(
+      (a) =>
+        typeof a.price_change_24h === 'number' &&
+        Number.isFinite(a.price_change_24h) &&
+        Math.abs(a.price_change_24h) >= 2.5 &&
+        (a.dex_liquidity_usd ?? 0) >= 25_000
+    )
+    .sort((a, b) => Math.abs(b.price_change_24h ?? 0) - Math.abs(a.price_change_24h ?? 0))
+    .slice(0, 4);
+
+  for (const asset of predictionWatchCandidates) {
+    try {
+      const markets = await fetchRelatedPredictions(asset);
+      const topMarket = markets.find(
+        (m) => m.volume_usd >= 10_000 && (m.yes_pct >= 70 || m.yes_pct <= 30)
+      );
+      if (!topMarket) continue;
+
+      const dedupeKey = `prediction:${asset.coingecko_id}:${topMarket.market_id}`;
+      const severity: PulseSeverity =
+        Math.abs(asset.price_change_24h ?? 0) >= 5 ? 'high' : 'notable';
+      if (!canEmit(dedupeKey, severity)) continue;
+
+      const clean = getCleanAssetDisplay(asset);
+      const chg = asset.price_change_24h as number;
+      const sideLabel = topMarket.yes_pct >= 50 ? `Yes ${topMarket.yes_pct}%` : `No ${topMarket.no_pct}%`;
+
+      pendingInserts.push({
+        kind: 'alert',
+        severity,
+        title: `${clean.displaySymbol} ${fmtPct(chg)} vs. ${sideLabel} prediction odds`,
+        summary: `${topMarket.title} (${sideLabel}, ${fmtUsd(topMarket.volume_usd)} vol) as ${clean.displaySymbol} trades at ${fmtPrice(asset.price_usd)}`,
+        body: [
+          `Prediction-market watch for ${clean.displayName} (${asset.symbol.toUpperCase()} via ${clean.providerShort}):`,
+          `• Token move: ${fmtPrice(asset.price_usd)} (${fmtPct(chg)} 24h) with ${fmtUsd(asset.dex_liquidity_usd)} Solana DEX depth`,
+          `• Live market: "${topMarket.title}" pricing Yes ${topMarket.yes_pct}% / No ${topMarket.no_pct}% (${fmtUsd(topMarket.volume_usd)} volume on ${topMarket.venue})`,
+          `• Market link: ${topMarket.url}`,
+        ].join('\n'),
+        related_asset_ids: [asset.coingecko_id],
+        metrics: {
+          dedupe_key: dedupeKey,
+          signal_type: 'prediction_odds',
+          price_usd: asset.price_usd,
+          price_change_24h: chg,
+          prediction_market_id: topMarket.market_id,
+          prediction_title: topMarket.title,
+          prediction_yes_pct: topMarket.yes_pct,
+          prediction_volume_usd: topMarket.volume_usd,
+          sentiment: chg >= 0 ? 'bullish' : 'bearish',
+        },
+      });
+    } catch {
+      // Non-fatal: skip if prediction lookup fails for this asset
+    }
   }
 
   const toInsert = pendingInserts.slice(0, MAX_INSERTIONS_PER_RUN);

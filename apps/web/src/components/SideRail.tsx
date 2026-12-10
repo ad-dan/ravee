@@ -42,41 +42,52 @@ export function SideRail() {
 
   return (
     <>
-      {/* Desktop Sharp 72px Teenage Engineering Grid Rail */}
+      {/* Desktop 76px Industrial Hardware Rail */}
       <aside
         aria-label="Primary navigation"
-        className="hidden md:flex fixed inset-y-0 left-0 z-40 w-[72px] flex-col justify-between bg-black border-r border-white/[0.14]"
+        className="hidden md:flex fixed inset-y-0 left-0 z-40 w-[76px] flex-col justify-between bg-[#060607] border-r border-white/[0.11]"
       >
-        {/* Top: Solid Orange Brand Block + Sharp Grid Nav Cells */}
         <div className="flex flex-col w-full">
+          {/* Brand Cap */}
           <Link
             href="/"
-            className="h-[72px] w-full bg-[#FF5500] hover:bg-[#FF6A1F] text-black flex flex-col items-center justify-center gap-1 border-b border-black transition-colors"
+            className="h-[72px] w-full bg-[#FF4F00] hover:bg-[#FF661F] text-[#060607] flex flex-col items-center justify-center gap-1 border-b border-black/40 transition-colors duration-150"
             aria-label="Ravee Home"
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <circle cx="12" cy="10.5" r="5" fill="#000000" />
-              <rect x="3" y="17" width="18" height="2.4" fill="#000000" />
-            </svg>
-            <span className="font-pixel text-[11px] font-bold tracking-[-0.02em] lowercase leading-none">
+            <RaveeMark size={20} inverted />
+            <span className="font-pixel text-[12px] font-bold tracking-[-0.02em] lowercase leading-none">
               ravee
             </span>
           </Link>
 
-          <nav className="flex flex-col w-full divide-y divide-white/[0.14] border-b border-white/[0.14]">
+          <nav
+            className="flex flex-col w-full divide-y divide-white/[0.11] border-b border-white/[0.11]"
+            aria-label="Desktop sections"
+          >
             {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
               const active = isActive(href);
               return (
                 <Link
                   key={href}
                   href={href}
-                  className={`h-[68px] w-full flex flex-col items-center justify-center gap-1.5 transition-colors duration-150 ${
+                  aria-current={active ? 'page' : undefined}
+                  className={`relative h-[68px] w-full flex flex-col items-center justify-center gap-1.5 transition-[background-color,color] duration-150 ${
                     active
-                      ? 'bg-white text-black'
-                      : 'bg-black text-[#a8adb8] hover:bg-white/[0.06] hover:text-white'
+                      ? 'bg-[#111317] text-[#F5F5F7]'
+                      : 'bg-[#060607] text-[#A1A7B3] hover:bg-[#0B0C0E] hover:text-[#F5F5F7]'
                   }`}
                 >
-                  <Icon className="w-[18px] h-[18px]" />
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-y-0 left-0 w-[3px] bg-[#FF4F00]"
+                    />
+                  )}
+                  <Icon
+                    className={`w-[18px] h-[18px] ${
+                      active ? 'text-[#FF4F00]' : ''
+                    }`}
+                  />
                   <span className="text-[11px] font-semibold leading-none">{label}</span>
                 </Link>
               );
@@ -87,7 +98,7 @@ export function SideRail() {
               onClick={openCommandPalette}
               title="Search markets (⌘K)"
               aria-label="Search markets"
-              className="h-[68px] w-full bg-black text-[#a8adb8] hover:bg-white/[0.06] hover:text-white flex flex-col items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer"
+              className="h-[68px] w-full bg-[#060607] text-[#A1A7B3] hover:bg-[#0B0C0E] hover:text-[#F5F5F7] flex flex-col items-center justify-center gap-1.5 transition-[background-color,color] duration-150 cursor-pointer"
             >
               <Search className="w-[18px] h-[18px]" />
               <span className="text-[11px] font-semibold leading-none">Search</span>
@@ -98,7 +109,7 @@ export function SideRail() {
               onClick={() => openCopilot()}
               title="Open Ravee Copilot (⌘J)"
               aria-label="Open Ravee Copilot"
-              className="h-[68px] w-full bg-black text-[#FF5500] hover:bg-[#FF5500] hover:text-black flex flex-col items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer"
+              className="h-[68px] w-full bg-[#060607] text-[#FF4F00] hover:bg-[#FF4F00] hover:text-[#060607] flex flex-col items-center justify-center gap-1.5 transition-[background-color,color] duration-150 cursor-pointer"
             >
               <Terminal className="w-[18px] h-[18px]" />
               <span className="text-[11px] font-bold leading-none">Copilot</span>
@@ -106,33 +117,38 @@ export function SideRail() {
           </nav>
         </div>
 
-        {/* Bottom: 24/7 Status Cell + Wallet Block */}
-        <div className="flex flex-col w-full border-t border-white/[0.14]">
+        {/* Bottom Hardware Telemetry + Wallet */}
+        <div className="flex flex-col w-full border-t border-white/[0.11]">
           {clock && (
             <div
-              className="py-3 flex flex-col items-center justify-center gap-1 border-b border-white/[0.14]"
+              className="py-3 px-1 flex flex-col items-center justify-center gap-1 border-b border-white/[0.11] bg-[#08090B]"
               title={
                 clock.nyseOpen
-                  ? 'Wall Street open · Solana 24/7'
-                  : 'Wall Street after hours · Solana open 24/7'
+                  ? 'Wall Street open · Solana RWA markets open 24/7'
+                  : 'Wall Street after hours · Solana RWA markets open 24/7'
               }
             >
-              <span className="w-2 h-2 bg-[#00E676]" />
-              <span className="text-[11px] font-semibold text-white tabular-nums">
-                24/7
+              <div className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-[#00DC82] te-led-pulse" />
+                <span className="text-[11px] font-semibold text-[#F5F5F7] tabular-nums">
+                  24/7
+                </span>
+              </div>
+              <span className="text-[10px] text-[#7C8391] leading-none">
+                {clock.nyseOpen ? 'NYSE on' : 'After hrs'}
               </span>
             </div>
           )}
 
           {connected && publicKey ? (
-            <div className="flex flex-col w-full divide-y divide-white/[0.14]">
+            <div className="flex flex-col w-full divide-y divide-white/[0.11]">
               <Link
                 href="/portfolio"
-                title={`Connected: ${publicKey.toBase58()}`}
-                className="py-3 bg-black hover:bg-white/[0.06] flex flex-col items-center justify-center gap-1 transition-colors"
+                title={`Connected wallet: ${publicKey.toBase58()}`}
+                className="py-3 bg-[#0B0C0E] hover:bg-[#111317] flex flex-col items-center justify-center gap-1 transition-colors duration-150"
               >
-                <span className="w-2 h-2 bg-[#00E676]" />
-                <span className="text-[11px] font-semibold text-white tabular-nums">
+                <span className="w-2 h-2 rounded-full bg-[#00DC82]" />
+                <span className="text-[11px] font-semibold text-[#F5F5F7] tabular-nums">
                   {shortAddress(publicKey.toBase58(), 2)}
                 </span>
               </Link>
@@ -141,7 +157,7 @@ export function SideRail() {
                 onClick={() => void disconnect()}
                 title="Disconnect wallet"
                 aria-label="Disconnect wallet"
-                className="py-2.5 bg-black text-[#767b85] hover:text-white hover:bg-white/[0.06] flex items-center justify-center transition-colors cursor-pointer"
+                className="py-2.5 bg-[#060607] text-[#7C8391] hover:text-[#F5F5F7] hover:bg-[#111317] flex items-center justify-center transition-colors duration-150 cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
               </button>
@@ -161,13 +177,19 @@ export function SideRail() {
         </div>
       </aside>
 
-      {/* Mobile Compact Top Header */}
-      <header className="flex md:hidden sticky top-0 z-40 items-center justify-between px-4 h-14 bg-black border-b border-white/[0.14]">
-        <Link href="/" className="flex items-center gap-2.5" aria-label="Ravee Home">
-          <RaveeMark size={20} />
-          <span className="font-pixel text-[17px] text-white lowercase">
-            ravee
-          </span>
+      {/* Mobile Compact Sticky Top Header */}
+      <header className="flex md:hidden sticky top-0 z-40 items-center justify-between px-4 h-14 bg-[#060607]/95 backdrop-blur-md border-b border-white/[0.11]">
+        <Link href="/" className="flex items-center gap-2.5 min-h-[44px]" aria-label="Ravee Home">
+          <RaveeMark size={22} />
+          <div className="flex items-center gap-2">
+            <span className="font-pixel text-[18px] font-bold text-[#F5F5F7] lowercase leading-none">
+              ravee
+            </span>
+            <span className="inline-flex items-center gap-1 text-[11px] text-[#A1A7B3] tabular-nums">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#00DC82]" />
+              24/7
+            </span>
+          </div>
         </Link>
 
         <div className="flex items-center gap-2">
@@ -175,25 +197,27 @@ export function SideRail() {
             type="button"
             onClick={openCommandPalette}
             aria-label="Search markets"
-            className="te-dashed-slot px-3 py-1.5 text-[13px] text-white cursor-pointer inline-flex items-center gap-1.5"
+            className="te-dashed-slot min-h-[38px] px-3 py-1.5 text-[13px] text-[#F5F5F7] cursor-pointer inline-flex items-center gap-1.5"
           >
-            <Search className="w-3.5 h-3.5" />
+            <Search className="w-3.5 h-3.5 text-[#FF4F00]" />
             <span>Search</span>
           </button>
 
           {connected && publicKey ? (
-            <Link
-              href="/portfolio"
-              className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[13px] tabular-nums"
+            <button
+              type="button"
+              onClick={openWalletModal}
+              aria-label="Wallet options"
+              className="te-btn-outline min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-[13px] tabular-nums cursor-pointer"
             >
-              <span className="w-2 h-2 bg-[#00E676]" />
+              <span className="w-2 h-2 rounded-full bg-[#00DC82]" />
               {shortAddress(publicKey.toBase58(), 3)}
-            </Link>
+            </button>
           ) : (
             <button
               type="button"
               onClick={openWalletModal}
-              className="te-btn-orange px-3.5 py-1.5 text-[13px] font-bold cursor-pointer"
+              className="te-btn-orange min-h-[38px] px-3.5 py-1.5 text-[13px] font-bold cursor-pointer"
             >
               Connect
             </button>
@@ -201,10 +225,11 @@ export function SideRail() {
         </div>
       </header>
 
-      {/* Mobile Bottom Grid Bar */}
+      {/* Mobile Bottom Navigation Bar with Safe-Area Support */}
       <nav
         aria-label="Mobile navigation"
-        className="flex md:hidden fixed bottom-0 inset-x-0 z-40 h-15 bg-black border-t border-white/[0.14] divide-x divide-white/[0.14]"
+        style={{ paddingBottom: 'max(0.375rem, env(safe-area-inset-bottom, 0px))' }}
+        className="flex md:hidden fixed bottom-0 inset-x-0 z-40 bg-[#0B0C0E]/95 backdrop-blur-md border-t border-white/[0.11] divide-x divide-white/[0.08]"
       >
         {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
           const active = isActive(href);
@@ -212,22 +237,29 @@ export function SideRail() {
             <Link
               key={href}
               href={href}
-              className={`flex-1 flex flex-col items-center justify-center gap-1 ${
-                active ? 'bg-white text-black font-semibold' : 'text-[#a8adb8]'
+              aria-current={active ? 'page' : undefined}
+              className={`relative flex-1 min-h-[54px] pt-1.5 pb-1 flex flex-col items-center justify-center gap-1 transition-colors duration-150 ${
+                active ? 'bg-[#111317] text-[#F5F5F7] font-semibold' : 'text-[#A1A7B3]'
               }`}
             >
-              <Icon className="w-4 h-4" />
-              <span className="text-[11px]">{label}</span>
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0 inset-x-0 h-[2.5px] bg-[#FF4F00]"
+                />
+              )}
+              <Icon className={`w-4 h-4 ${active ? 'text-[#FF4F00]' : ''}`} />
+              <span className="text-[11px] leading-none">{label}</span>
             </Link>
           );
         })}
         <button
           type="button"
           onClick={() => openCopilot()}
-          className="flex-1 flex flex-col items-center justify-center gap-1 text-[#FF5500] font-semibold cursor-pointer"
+          className="flex-1 min-h-[54px] pt-1.5 pb-1 flex flex-col items-center justify-center gap-1 text-[#FF4F00] font-semibold cursor-pointer hover:bg-[#111317] transition-colors duration-150"
         >
           <Terminal className="w-4 h-4" />
-          <span className="text-[11px]">Copilot</span>
+          <span className="text-[11px] leading-none">Copilot</span>
         </button>
       </nav>
     </>

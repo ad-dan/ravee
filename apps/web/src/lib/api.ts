@@ -11,6 +11,10 @@ import type {
   RwaMarketOverview,
   RwaPredictionMarket,
   RwaPulseItem,
+  SwapExecuteRequest,
+  SwapExecuteResponse,
+  SwapOrderRequest,
+  SwapOrderResponse,
 } from '@ravee/shared';
 import { getSupabaseClient } from './supabase';
 
@@ -264,6 +268,32 @@ export async function createPredictionOrder(params: {
   const json = (await res.json()) as PredictionOrderResponse;
   if (!res.ok) {
     throw new Error(json.error ?? `Order failed (HTTP ${res.status})`);
+  }
+  return json;
+}
+
+export async function createSwapOrder(params: SwapOrderRequest): Promise<SwapOrderResponse> {
+  const res = await fetch(`${AGENTS_API_URL}/api/swap/order`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const json = (await res.json()) as SwapOrderResponse;
+  if (!res.ok || json.error) {
+    throw new Error(json.error ?? `Swap quote failed (HTTP ${res.status})`);
+  }
+  return json;
+}
+
+export async function executeSwapOrder(params: SwapExecuteRequest): Promise<SwapExecuteResponse> {
+  const res = await fetch(`${AGENTS_API_URL}/api/swap/execute`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const json = (await res.json()) as SwapExecuteResponse;
+  if (!res.ok || json.status === 'Failed') {
+    throw new Error(json.error ?? `Swap execution failed (HTTP ${res.status})`);
   }
   return json;
 }

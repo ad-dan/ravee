@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   assessGroupSpread,
+  getAssetRouteSlug,
   getCleanAssetDisplay,
   getShortProviderName,
   groupAssetsByUnderlying,
@@ -30,8 +31,10 @@ import { getSupabaseClient } from '@/lib/supabase';
 import { useUI } from './Providers';
 import { AssetAvatar } from './AssetAvatar';
 import { Sparkline } from './Sparkline';
+import { HardwareEmptyState } from './ui/Primitives';
 
 type FeedTab = 'all' | 'spread' | 'news' | 'alert' | 'brief';
+type MobileSection = 'wire' | 'radar';
 
 function formatShortTime(iso: string): string {
   const ts = Date.parse(iso);
@@ -45,10 +48,6 @@ function formatShortTime(iso: string): string {
   return `${Math.floor(h / 24)}d`;
 }
 
-/**
- * Sanitizes any legacy/verbose pulse titles so the tape stays razor-sharp
- * (e.g. removes "down -6.64% on Solana" double negatives & issuer parentheticals).
- */
 function cleanSignalTitle(raw: string): string {
   return raw
     .replace(/\s*\(Backpack Securities\)/gi, '')
@@ -66,6 +65,7 @@ export function PulseView() {
   const { openCopilot } = useUI();
 
   const [tab, setTab] = useState<FeedTab>('all');
+  const [mobileSection, setMobileSection] = useState<MobileSection>('wire');
   const [moversMode, setMoversMode] = useState<'gainers' | 'losers'>('gainers');
   const [briefExpanded, setBriefExpanded] = useState(false);
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
@@ -89,7 +89,6 @@ export function PulseView() {
     staleTime: 45_000,
   });
 
-  // Supabase Realtime subscription
   useEffect(() => {
     const supabase = getSupabaseClient();
     if (!supabase) return;
@@ -126,22 +125,30 @@ export function PulseView() {
 
   const groups = useMemo(() => groupAssetsByUnderlying(assets), [assets]);
 
-  // Live Spread Radar (computed directly from live prices, never stale)
   const liveSpreads = useMemo(() => {
     return groups
       .map((g) => ({ group: g, spread: assessGroupSpread(g) }))
       .filter(
-        (x): x is { group: (typeof groups)[number]; spread: NonNullable<ReturnType<typeof assessGroupSpread>> } =>
-          x.spread !== null && x.spread.spread_pct >= 0.15 && x.spread.min_liquidity_usd >= 10_000
+        (
+          x
+        ): x is {
+          group: (typeof groups)[number];
+          spread: NonNullable<ReturnType<typeof assessGroupSpread>>;
+        } =>
+          x.spread !== null &&
+          x.spread.spread_pct >= 0.15 &&
+          x.spread.spread_pct < 15 &&
+          x.spread.min_liquidity_usd >= 10_000
       )
       .sort((a, b) => {
-        if (a.spread.actionable !== b.spread.actionable) return a.spread.actionable ? -1 : 1;
+        if (a.spread.actionable !== b.spread.actionable) {
+          return a.spread.actionable ? -1 : 1;
+        }
         return b.spread.spread_pct - a.spread.spread_pct;
       })
       .slice(0, 5);
   }, [groups]);
 
-  // Live Movers Radar (liquid primaries sorted by 24h %)
   const liveMovers = useMemo(() => {
     const liquid = groups
       .map((g) => g.primary)
@@ -170,12 +177,10 @@ export function PulseView() {
     [pulseItems]
   );
 
-  // Interleave feed items intelligently on 'all' so mover alerts don't bury news & spreads
   const wireItems = useMemo(() => {
     if (tab !== 'all') {
       return pulseItems.filter((i) => i.kind === tab);
     }
-    // Exclude the pinned latest brief from the scrolling wire to avoid duplication
     return pulseItems.filter((i) => i.id !== latestBrief?.id);
   }, [pulseItems, tab, latestBrief?.id]);
 
@@ -188,51 +193,61 @@ export function PulseView() {
   ];
 
   return (
-    <div className="w-full min-h-screen bg-black">
-      {/* Compact 56px Command Top Bar */}
-      <div className="sticky top-0 z-30 bg-black/95 backdrop-blur-sm border-b border-white/[0.14] px-4 sm:px-6 h-[56px] flex items-center justify-between gap-3">
+    <div className="w-full min-h-screen bg-[#060607]">
+      {/* Compact Command Top Bar */}
+      <div className="sticky top-14 md:top-0 z-30 bg-[#060607]/95 backdrop-blur-md border-b border-white/[0.11] px-4 sm:px-6 h-[58px] flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="font-pixel text-[18px] tracking-[-0.02em] text-white leading-none">
-              PULSE
-            </span>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <h1 className="font-pixel text-[20px] font-bold tracking-[-0.02em] text-[#F5F5F7] leading-none">
+              Pulse
+            </h1>
             <span
-              className="inline-flex items-center gap-1.5 px-1.5 py-0.5 border border-white/[0.14] text-[10px] font-mono uppercase tracking-[0.06em] text-[#a8adb8]"
-              title={realtimeLive ? 'Supabase Realtime connected' : 'Connecting'}
+              className="inline-flex items-center gap-1.5 px-2 py-0.5 border border-white/[0.14] bg-[#0B0C0E] text-[11.5px] font-medium text-[#A1A7B3]"
+              title={
+                realtimeLive
+                  ? 'Connected to live signal stream'
+                  : 'Polling latest live signals'
+              }
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full ${
-                  realtimeLive ? 'bg-[#00e676] animate-pulse' : 'bg-[#FF5500]'
+                  realtimeLive ? 'bg-[#00DC82] te-led-pulse' : 'bg-[#F5B800]'
                 }`}
               />
-              LIVE
+              {realtimeLive ? 'Realtime' : 'Syncing'}
             </span>
             {incomingCount > 0 && (
-              <span className="px-1.5 py-0.5 bg-[#00e676]/15 text-[#00e676] text-[10px] font-mono font-bold tabular-nums">
-                +{incomingCount}
+              <span className="px-1.5 py-0.5 bg-[#00DC82]/15 border border-[#00DC82]/35 text-[#00DC82] text-[11px] font-bold tabular-nums">
+                +{incomingCount} new
               </span>
             )}
           </div>
 
-          <div className="hidden md:flex items-center gap-1 pl-3 border-l border-white/[0.14]">
+          <div
+            role="tablist"
+            aria-label="Pulse feed filters"
+            className="hidden md:flex items-center gap-1 pl-3 border-l border-white/[0.11]"
+          >
             {tabs.map((t) => {
               const active = tab === t.key;
               return (
                 <button
                   key={t.key}
                   type="button"
+                  role="tab"
+                  aria-selected={active}
                   onClick={() => setTab(t.key)}
-                  className={`px-2.5 py-1 text-[12px] font-semibold transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                  className={`px-3 py-1.5 text-[12.5px] font-semibold transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
                     active
-                      ? 'bg-white text-black'
-                      : 'text-[#8b949e] hover:text-white hover:bg-white/[0.06]'
+                      ? 'bg-[#F5F2EB] text-[#060607]'
+                      : 'text-[#A1A7B3] hover:text-[#F5F5F7] hover:bg-[#111317]'
                   }`}
                 >
                   <span>{t.label}</span>
                   {typeof t.count === 'number' && t.count > 0 && (
                     <span
-                      className={`font-mono text-[10px] tabular-nums ${
-                        active ? 'text-black/70' : 'text-[#767b85]'
+                      className={`text-[11px] tabular-nums ${
+                        active ? 'text-[#060607]/70' : 'text-[#7C8391]'
                       }`}
                     >
                       {t.count}
@@ -250,7 +265,7 @@ export function PulseView() {
             onClick={() => void refetch()}
             title="Refresh feed"
             aria-label="Refresh feed"
-            className="w-8 h-8 border border-white/[0.14] hover:border-white/40 text-[#a8adb8] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+            className="w-9 h-9 te-btn-outline flex items-center justify-center cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin' : ''}`} />
           </button>
@@ -262,7 +277,7 @@ export function PulseView() {
                   'Give me a sharp 3-bullet recap of the biggest Solana RWA moves, spreads, and catalysts right now.',
               })
             }
-            className="te-btn-orange h-8 px-3 text-[12px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            className="te-btn-orange h-9 px-3.5 text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Terminal className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Ask Copilot</span>
@@ -270,51 +285,82 @@ export function PulseView() {
         </div>
       </div>
 
-      {/* Mobile Tab Strip */}
-      <div className="flex md:hidden items-center gap-1 px-4 py-2 border-b border-white/[0.14] overflow-x-auto">
-        {tabs.map((t) => {
-          const active = tab === t.key;
-          return (
-            <button
-              key={t.key}
-              type="button"
-              onClick={() => setTab(t.key)}
-              className={`px-2.5 py-1 text-[12px] font-semibold shrink-0 cursor-pointer ${
-                active ? 'bg-white text-black' : 'text-[#8b949e] border border-white/[0.12]'
-              }`}
-            >
-              {t.label}
-            </button>
-          );
-        })}
+      {/* Mobile Section & Feed Controls */}
+      <div className="lg:hidden border-b border-white/[0.11] bg-[#08090B]">
+        <div className="grid grid-cols-2 divide-x divide-white/[0.11] border-b border-white/[0.11]">
+          <button
+            type="button"
+            onClick={() => setMobileSection('wire')}
+            className={`py-2.5 text-[13px] font-semibold cursor-pointer transition-colors ${
+              mobileSection === 'wire'
+                ? 'bg-[#111317] text-[#FF4F00]'
+                : 'text-[#A1A7B3]'
+            }`}
+          >
+            Live wire ({wireItems.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileSection('radar')}
+            className={`py-2.5 text-[13px] font-semibold cursor-pointer transition-colors ${
+              mobileSection === 'radar'
+                ? 'bg-[#111317] text-[#FF4F00]'
+                : 'text-[#A1A7B3]'
+            }`}
+          >
+            Spreads &amp; movers
+          </button>
+        </div>
+
+        {mobileSection === 'wire' && (
+          <div className="flex items-center gap-1.5 px-4 py-2 overflow-x-auto">
+            {tabs.map((t) => {
+              const active = tab === t.key;
+              return (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => setTab(t.key)}
+                  className={`px-3 py-1 text-[12px] font-semibold shrink-0 cursor-pointer border ${
+                    active
+                      ? 'bg-[#F5F2EB] text-[#060607] border-[#F5F2EB]'
+                      : 'text-[#A1A7B3] border-white/[0.12] bg-[#0B0C0E]'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* 2-Column Live Desk Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_390px] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.14]">
-        {/* LEFT COLUMN: Pinned Brief + High-Density Live Wire */}
-        <div className="min-w-0">
-          {/* Pinned Desk Brief (shown on 'all' tab) */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_370px] xl:grid-cols-[minmax(0,1fr)_400px] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.11]">
+        {/* LEFT COLUMN: Pinned Brief + Live Wire */}
+        <div className={`min-w-0 ${mobileSection === 'radar' ? 'hidden lg:block' : 'block'}`}>
+          {/* Pinned Desk Brief */}
           {tab === 'all' && latestBrief && (
-            <div className="border-b border-white/[0.14] bg-white/[0.025] px-4 sm:px-6 py-4">
+            <div className="border-b border-white/[0.11] bg-[#0B0C0E] px-4 sm:px-6 py-4">
               <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0 flex-1 border-l-2 border-[#FF5500] pl-3.5">
+                <div className="min-w-0 flex-1 border-l-[3px] border-[#FF4F00] pl-3.5">
                   <div className="flex items-center gap-2 mb-1">
-                    <span className="text-[10px] font-mono font-bold uppercase tracking-[0.08em] text-[#FF5500]">
-                      DESK BRIEF
+                    <span className="font-pixel text-[12px] font-bold text-[#FF4F00]">
+                      Desk brief
                     </span>
-                    <span className="text-[11px] font-mono text-[#767b85] tabular-nums">
+                    <span className="text-[12px] text-[#7C8391] tabular-nums">
                       · {formatShortTime(latestBrief.created_at)}
                     </span>
                   </div>
-                  <h2 className="text-[15px] font-semibold text-white leading-snug mb-1">
+                  <h2 className="text-[15.5px] font-semibold text-[#F5F5F7] leading-snug mb-1">
                     {latestBrief.title}
                   </h2>
-                  <p className="text-[13px] text-[#a8adb8] leading-relaxed">
+                  <p className="text-[13.5px] text-[#A1A7B3] leading-relaxed">
                     {latestBrief.summary}
                   </p>
 
                   {briefExpanded && latestBrief.body && (
-                    <div className="mt-3 pt-3 border-t border-white/[0.1] text-[13px] text-[#d4d8e0] leading-relaxed whitespace-pre-line">
+                    <div className="mt-3 pt-3 border-t border-white/[0.1] text-[13.5px] text-[#D4D8E0] leading-relaxed whitespace-pre-line">
                       {latestBrief.body}
                     </div>
                   )}
@@ -324,13 +370,13 @@ export function PulseView() {
                   <button
                     type="button"
                     onClick={() => setBriefExpanded((v) => !v)}
-                    className="h-7 px-2 border border-white/[0.14] hover:border-white/40 text-[11px] text-[#a8adb8] hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                    className="h-8 px-2.5 te-btn-outline text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                   >
                     <span>{briefExpanded ? 'Hide' : 'Read'}</span>
                     {briefExpanded ? (
-                      <ChevronUp className="w-3 h-3" />
+                      <ChevronUp className="w-3.5 h-3.5" />
                     ) : (
-                      <ChevronDown className="w-3 h-3" />
+                      <ChevronDown className="w-3.5 h-3.5" />
                     )}
                   </button>
                   <button
@@ -342,7 +388,8 @@ export function PulseView() {
                       })
                     }
                     title="Discuss brief with Copilot"
-                    className="h-7 w-7 border border-white/[0.14] hover:border-[#FF5500] hover:text-[#FF5500] text-[#a8adb8] flex items-center justify-center cursor-pointer"
+                    aria-label="Discuss brief with Copilot"
+                    className="h-8 w-8 te-btn-outline hover:border-[#FF4F00] text-[#FF4F00] flex items-center justify-center cursor-pointer"
                   >
                     <Terminal className="w-3.5 h-3.5" />
                   </button>
@@ -353,23 +400,36 @@ export function PulseView() {
 
           {/* Live Wire Stream */}
           {isLoading ? (
-            <div className="divide-y divide-white/[0.1]">
+            <div className="divide-y divide-white/[0.08]">
               {[1, 2, 3, 4, 5, 6].map((n) => (
-                <div key={n} className="px-4 sm:px-6 py-4 flex items-center gap-4 animate-pulse">
-                  <div className="w-10 h-10 bg-white/10 shrink-0" />
+                <div key={n} className="px-4 sm:px-6 py-4 flex items-center gap-4">
+                  <div className="w-9 h-9 ravee-skeleton shrink-0" />
                   <div className="flex-1 space-y-2">
-                    <div className="h-4 w-3/5 bg-white/10" />
-                    <div className="h-3 w-4/5 bg-white/[0.06]" />
+                    <div className="h-4 w-3/5 ravee-skeleton" />
+                    <div className="h-3.5 w-4/5 ravee-skeleton" />
                   </div>
                 </div>
               ))}
             </div>
           ) : wireItems.length === 0 ? (
-            <div className="px-6 py-16 text-center text-[13px] text-[#767b85]">
-              No signals in this feed yet.
-            </div>
+            <HardwareEmptyState
+              variant="signal"
+              title="No signals in this feed yet"
+              description="Check back shortly or switch back to the full Wire feed."
+              action={
+                tab !== 'all' ? (
+                  <button
+                    type="button"
+                    onClick={() => setTab('all')}
+                    className="te-btn-outline px-4 py-2 text-[13px] font-semibold cursor-pointer"
+                  >
+                    View all signals
+                  </button>
+                ) : undefined
+              }
+            />
           ) : (
-            <div className="divide-y divide-white/[0.1]">
+            <div className="divide-y divide-white/[0.08]">
               {wireItems.map((item) => {
                 const metrics = (item.metrics ?? {}) as Record<string, unknown>;
                 const relatedAssets = (item.related_asset_ids ?? [])
@@ -390,7 +450,6 @@ export function PulseView() {
                 const liveChg = primaryAsset?.price_change_24h ?? null;
                 const isUp = (liveChg ?? 0) >= 0;
 
-                // Clean human headline
                 const headline =
                   item.kind === 'alert' && primaryAsset && cleanAsset && liveChg !== null
                     ? `${cleanAsset.displayName} (${cleanAsset.displaySymbol}) ${
@@ -398,7 +457,6 @@ export function PulseView() {
                       } ${Math.abs(liveChg).toFixed(1)}%`
                     : cleanSignalTitle(item.title);
 
-                // Concise single-line metadata subtitle
                 const subtitle =
                   item.kind === 'alert' && primaryAsset && cleanAsset
                     ? `${primaryAsset.symbol.toUpperCase()} via ${cleanAsset.providerShort} · ${formatCompactUsd(
@@ -414,7 +472,7 @@ export function PulseView() {
                     onClick={() =>
                       setExpandedRowId((prev) => (prev === item.id ? null : item.id))
                     }
-                    className="group px-4 sm:px-6 py-3.5 hover:bg-white/[0.03] transition-colors cursor-pointer"
+                    className="group px-4 sm:px-6 py-4 hover:bg-[#0B0C0E] transition-colors cursor-pointer"
                   >
                     <div className="flex items-start gap-3.5">
                       {/* Left Visual Anchor */}
@@ -424,30 +482,30 @@ export function PulseView() {
                             name={cleanAsset?.displayName ?? primaryAsset.name}
                             symbol={cleanAsset?.displaySymbol ?? primaryAsset.symbol}
                             src={primaryAsset.image_url}
-                            size={34}
+                            size={36}
                           />
                         ) : item.kind === 'spread' ? (
-                          <div className="w-[34px] h-[34px] bg-[#FF5500] text-black flex flex-col items-center justify-center leading-none">
+                          <div className="w-[36px] h-[36px] bg-[#FF4F00] text-[#060607] flex flex-col items-center justify-center leading-none">
                             <Zap className="w-3.5 h-3.5" />
                             {spreadPct !== null && (
-                              <span className="font-mono text-[9px] font-bold mt-0.5 tabular-nums">
+                              <span className="text-[10px] font-bold mt-0.5 tabular-nums">
                                 {spreadPct.toFixed(1)}%
                               </span>
                             )}
                           </div>
                         ) : item.kind === 'news' ? (
-                          <div className="w-[34px] h-[34px] border border-white/[0.18] bg-black flex items-center justify-center relative">
-                            <Newspaper className="w-4 h-4 text-[#a8adb8]" />
+                          <div className="w-[36px] h-[36px] border border-white/[0.16] bg-[#0B0C0E] flex items-center justify-center relative">
+                            <Newspaper className="w-4 h-4 text-[#A1A7B3]" />
                             {sentiment && sentiment !== 'neutral' && (
                               <span
-                                className={`absolute -top-1 -right-1 w-2 h-2 ${
-                                  sentiment === 'bullish' ? 'bg-[#00e676]' : 'bg-[#ff3b30]'
+                                className={`absolute -top-1 -right-1 w-2.5 h-2.5 ${
+                                  sentiment === 'bullish' ? 'bg-[#00DC82]' : 'bg-[#FF453A]'
                                 }`}
                               />
                             )}
                           </div>
                         ) : (
-                          <div className="w-[34px] h-[34px] bg-white text-black flex items-center justify-center font-pixel text-[11px] font-bold">
+                          <div className="w-[36px] h-[36px] bg-[#F5F2EB] text-[#060607] flex items-center justify-center font-pixel text-[11px] font-bold">
                             BRF
                           </div>
                         )}
@@ -455,42 +513,33 @@ export function PulseView() {
 
                       {/* Center Content */}
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 mb-0.5">
+                        <div className="flex items-center gap-2 mb-0.5 flex-wrap text-[11.5px] font-semibold">
                           {item.kind === 'spread' && verdict === 'actionable' && (
-                            <span className="text-[10px] font-mono font-bold text-[#00e676] uppercase tracking-[0.06em]">
-                              ACTIONABLE GAP
-                            </span>
+                            <span className="text-[#00DC82]">Liquid spread</span>
                           )}
                           {item.kind === 'spread' && verdict === 'thin_liquidity' && (
-                            <span className="text-[10px] font-mono font-bold text-yellow-300 uppercase tracking-[0.06em]">
-                              THIN POOL
-                            </span>
+                            <span className="text-[#F5B800]">Thin pool spread</span>
                           )}
                           {item.kind === 'news' && (
-                            <span className="text-[10px] font-mono uppercase tracking-[0.06em] text-[#FF5500]">
-                              {newsSource ?? 'NEWS'}
-                            </span>
+                            <span className="text-[#FF4F00]">{newsSource ?? 'News'}</span>
                           )}
                           {item.severity === 'high' && (
-                            <span className="text-[10px] font-mono font-bold uppercase tracking-[0.06em] text-[#ff3b30]">
-                              · HIGH IMPACT
-                            </span>
+                            <span className="text-[#FF453A]">High impact</span>
                           )}
                         </div>
 
-                        <h3 className="text-[14.5px] font-semibold text-white leading-snug group-hover:text-white truncate sm:whitespace-normal">
+                        <h3 className="text-[15px] font-semibold text-[#F5F5F7] leading-snug">
                           {headline}
                         </h3>
 
-                        <p className="text-[12.5px] text-[#8b949e] leading-snug mt-0.5 line-clamp-1">
+                        <p className="text-[13px] text-[#A1A7B3] leading-snug mt-0.5 line-clamp-1">
                           {subtitle}
                         </p>
 
-                        {/* Compact inline asset chips for multi-asset spreads & news */}
                         {(item.kind === 'news' || item.kind === 'spread' || item.kind === 'brief') &&
                           relatedAssets.length > 0 && (
                             <div
-                              className="flex flex-wrap items-center gap-1.5 mt-2"
+                              className="flex flex-wrap items-center gap-1.5 mt-2.5"
                               onClick={(e) => e.stopPropagation()}
                             >
                               {relatedAssets.slice(0, 3).map((asset) => {
@@ -498,19 +547,19 @@ export function PulseView() {
                                 return (
                                   <Link
                                     key={asset.coingecko_id}
-                                    href={`/asset/${asset.coingecko_id}`}
-                                    className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-black border border-white/[0.14] hover:border-[#FF5500] text-[11px] font-mono transition-colors"
+                                    href={`/asset/${getAssetRouteSlug(asset)}?provider=${encodeURIComponent(asset.coingecko_id)}`}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#08090B] border border-white/[0.14] hover:border-[#FF4F00] text-[12px] transition-colors tabular-nums"
                                   >
-                                    <span className="font-bold text-white">
+                                    <span className="font-semibold text-[#F5F5F7]">
                                       {asset.symbol.toUpperCase()}
                                     </span>
-                                    <span className="text-[#a8adb8] tabular-nums">
+                                    <span className="text-[#A1A7B3]">
                                       {formatPrice(asset.price_usd)}
                                     </span>
                                     {asset.price_change_24h !== null && (
                                       <span
-                                        className={`tabular-nums ${
-                                          up ? 'text-[#00e676]' : 'text-[#ff3b30]'
+                                        className={`font-semibold ${
+                                          up ? 'text-[#00DC82]' : 'text-[#FF453A]'
                                         }`}
                                       >
                                         {formatPercent(asset.price_change_24h)}
@@ -522,22 +571,21 @@ export function PulseView() {
                             </div>
                           )}
 
-                        {/* Expanded inline details */}
                         {isExpanded && (
                           <div
-                            className="mt-3 pt-3 border-t border-white/[0.1] space-y-2.5"
+                            className="mt-3 pt-3 border-t border-white/[0.1] space-y-3"
                             onClick={(e) => e.stopPropagation()}
                           >
                             {item.body && (
-                              <p className="text-[13px] text-[#d4d8e0] leading-relaxed whitespace-pre-line">
+                              <p className="text-[13.5px] text-[#D4D8E0] leading-relaxed whitespace-pre-line">
                                 {item.body}
                               </p>
                             )}
                             <div className="flex flex-wrap items-center gap-2">
                               {primaryAsset && (
                                 <Link
-                                  href={`/asset/${primaryAsset.coingecko_id}`}
-                                  className="te-btn-white px-3 py-1 text-[12px] font-bold inline-flex items-center gap-1"
+                                  href={`/asset/${getAssetRouteSlug(primaryAsset)}?provider=${encodeURIComponent(primaryAsset.coingecko_id)}`}
+                                  className="te-btn-white px-3 py-1.5 text-[12px] font-bold inline-flex items-center gap-1"
                                 >
                                   <span>Open {primaryAsset.symbol.toUpperCase()}</span>
                                   <ArrowUpRight className="w-3.5 h-3.5" />
@@ -548,7 +596,7 @@ export function PulseView() {
                                   href={newsUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="te-btn-outline px-3 py-1 text-[12px] font-semibold inline-flex items-center gap-1"
+                                  className="te-btn-outline px-3 py-1.5 text-[12px] font-semibold inline-flex items-center gap-1"
                                 >
                                   <span>Read article</span>
                                   <ExternalLink className="w-3 h-3" />
@@ -563,7 +611,7 @@ export function PulseView() {
                                     initialPrompt: `Break down "${headline}" — what is driving this and which Solana token has the best execution?`,
                                   })
                                 }
-                                className="te-btn-orange px-3 py-1 text-[12px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                className="te-btn-orange px-3 py-1.5 text-[12px] font-bold inline-flex items-center gap-1 cursor-pointer"
                               >
                                 <Terminal className="w-3 h-3" />
                                 <span>Ask Copilot</span>
@@ -573,7 +621,7 @@ export function PulseView() {
                         )}
                       </div>
 
-                      {/* Right Live Telemetry + Hover Actions */}
+                      {/* Right Live Telemetry */}
                       <div
                         className="shrink-0 flex items-center gap-3"
                         onClick={(e) => e.stopPropagation()}
@@ -585,35 +633,36 @@ export function PulseView() {
                               <Sparkline
                                 data={primaryAsset.sparkline_7d}
                                 positive={isUp}
-                                width={64}
-                                height={24}
+                                width={60}
+                                height={22}
+                                showFill={false}
                               />
                             </div>
                           )}
 
-                        <div className="text-right tabular-nums min-w-[68px]">
+                        <div className="text-right tabular-nums min-w-[66px]">
                           {primaryAsset ? (
                             <>
-                              <div className="text-[13px] font-mono font-semibold text-white leading-tight">
+                              <div className="text-[13.5px] font-semibold text-[#F5F5F7] leading-tight">
                                 {formatPrice(primaryAsset.price_usd)}
                               </div>
                               <div
-                                className={`text-[12px] font-mono font-bold leading-tight mt-0.5 ${
-                                  isUp ? 'text-[#00e676]' : 'text-[#ff3b30]'
+                                className={`text-[12px] font-semibold leading-tight mt-0.5 ${
+                                  isUp ? 'text-[#00DC82]' : 'text-[#FF453A]'
                                 }`}
                               >
                                 {formatPercent(liveChg)}
                               </div>
                             </>
                           ) : (
-                            <div className="text-[11px] font-mono text-[#767b85]">
+                            <div className="text-[12px] text-[#7C8391]">
                               {formatShortTime(item.created_at)}
                             </div>
                           )}
                         </div>
 
-                        <div className="flex items-center gap-1">
-                          <span className="text-[11px] font-mono text-[#767b85] tabular-nums w-7 text-right hidden sm:inline">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[12px] text-[#7C8391] tabular-nums w-7 text-right hidden sm:inline">
                             {formatShortTime(item.created_at)}
                           </span>
                           <button
@@ -626,8 +675,8 @@ export function PulseView() {
                               })
                             }
                             title="Ask Copilot"
-                            aria-label="Ask Copilot"
-                            className="w-7 h-7 border border-white/[0.12] opacity-70 group-hover:opacity-100 hover:border-[#FF5500] hover:bg-[#FF5500] hover:text-black text-[#a8adb8] flex items-center justify-center transition-colors cursor-pointer"
+                            aria-label="Ask Copilot about this signal"
+                            className="w-8 h-8 border border-white/[0.12] opacity-80 sm:opacity-65 group-hover:opacity-100 hover:border-[#FF4F00] hover:bg-[#FF4F00] hover:text-[#060607] text-[#A1A7B3] flex items-center justify-center transition-colors cursor-pointer"
                           >
                             <Terminal className="w-3.5 h-3.5" />
                           </button>
@@ -642,62 +691,71 @@ export function PulseView() {
         </div>
 
         {/* RIGHT STICKY COLUMN: Live Actionable Radar */}
-        <aside className="bg-black lg:sticky lg:top-[56px] lg:h-[calc(100vh-56px)] lg:overflow-y-auto divide-y divide-white/[0.14]">
-          {/* Panel 1: Live Multi-Issuer Price Gaps */}
+        <aside
+          className={`bg-[#060607] lg:sticky lg:top-[58px] lg:h-[calc(100vh-58px)] lg:overflow-y-auto divide-y divide-white/[0.11] ${
+            mobileSection === 'wire' ? 'hidden lg:block' : 'block'
+          }`}
+        >
+          {/* Panel 1: Live Multi-Issuer Price Spreads */}
           <section className="p-4 sm:p-5">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-1.5">
-                <Zap className="w-3.5 h-3.5 text-[#FF5500]" />
-                <h2 className="text-[11px] font-mono font-bold uppercase tracking-[0.08em] text-white">
-                  Live Price Gaps
+                <Zap className="w-4 h-4 text-[#FF4F00]" />
+                <h2 className="font-pixel text-[14px] font-bold text-[#F5F5F7]">
+                  Live price spreads
                 </h2>
               </div>
-              <span className="text-[10px] font-mono text-[#767b85]">BEST EXECUTION</span>
+              <span className="text-[11.5px] text-[#7C8391]">Across issuers</span>
             </div>
 
             {liveSpreads.length === 0 ? (
-              <p className="text-[12px] text-[#767b85]">
-                Issuers are tightly aligned right now (&lt;0.15% gap).
+              <p className="text-[13px] text-[#7C8391]">
+                Issuer quotes are tightly aligned right now (&lt;0.15% spread).
               </p>
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {liveSpreads.map(({ group, spread }) => {
                   const clean = getCleanAssetDisplay(group.primary);
                   return (
                     <Link
                       key={group.key}
-                      href={`/asset/${spread.cheaper.coingecko_id}`}
-                      className="block p-3 border border-white/[0.14] hover:border-[#FF5500] bg-white/[0.015] hover:bg-white/[0.03] transition-colors"
+                      href={`/asset/${getAssetRouteSlug(spread.cheaper)}?provider=${encodeURIComponent(spread.cheaper.coingecko_id)}`}
+                      className="block p-3 border border-white/[0.12] hover:border-[#FF4F00] bg-[#0B0C0E] hover:bg-[#111317] transition-colors"
                     >
-                      <div className="flex items-center justify-between gap-2 mb-1">
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className="font-mono text-[13px] font-bold text-white">
+                          <span className="text-[13.5px] font-bold text-[#F5F5F7]">
                             {clean.displaySymbol}
                           </span>
-                          <span className="text-[12px] text-[#8b949e] truncate">
+                          <span className="text-[12.5px] text-[#A1A7B3] truncate">
                             {clean.displayName}
                           </span>
                         </div>
-                        <span
-                          className={`px-1.5 py-0.5 text-[11px] font-mono font-bold tabular-nums shrink-0 ${
-                            spread.actionable
-                              ? 'bg-[#FF5500] text-black'
-                              : 'border border-white/25 text-white'
-                          }`}
-                        >
-                          -{spread.spread_pct.toFixed(2)}%
-                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
+                          <span
+                            className={`px-1.5 py-0.5 text-[11px] font-semibold ${
+                              spread.actionable
+                                ? 'bg-[#00DC82]/12 text-[#00DC82]'
+                                : 'bg-[#F5B800]/12 text-[#F5B800]'
+                            }`}
+                          >
+                            {spread.actionable ? 'Liquid' : 'Thin'}
+                          </span>
+                          <span className="px-1.5 py-0.5 bg-[#FF4F00] text-[#060607] text-[11.5px] font-bold">
+                            {spread.spread_pct.toFixed(2)}%
+                          </span>
+                        </div>
                       </div>
-                      <div className="flex items-center justify-between text-[11.5px] font-mono tabular-nums text-[#a8adb8]">
+                      <div className="flex items-center justify-between text-[12px] tabular-nums text-[#A1A7B3]">
                         <span>
-                          <span className="text-[#00e676]">
+                          <span className="text-[#00DC82] font-semibold">
                             {spread.cheaper.symbol.toUpperCase()}
                           </span>{' '}
                           {formatPrice(spread.cheaper.price_usd)} vs{' '}
                           {spread.pricier.symbol.toUpperCase()}{' '}
                           {formatPrice(spread.pricier.price_usd)}
                         </span>
-                        <span className="text-[#767b85]">
+                        <span className="text-[#7C8391]">
                           {getShortProviderName(spread.cheaper.issuer)}
                         </span>
                       </div>
@@ -708,28 +766,28 @@ export function PulseView() {
             )}
           </section>
 
-          {/* Panel 2: Live Movers Right Now */}
+          {/* Panel 2: Movers Right Now */}
           <section className="p-4 sm:p-5">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-1.5">
                 {moversMode === 'gainers' ? (
-                  <TrendingUp className="w-3.5 h-3.5 text-[#00e676]" />
+                  <TrendingUp className="w-4 h-4 text-[#00DC82]" />
                 ) : (
-                  <TrendingDown className="w-3.5 h-3.5 text-[#ff3b30]" />
+                  <TrendingDown className="w-4 h-4 text-[#FF453A]" />
                 )}
-                <h2 className="text-[11px] font-mono font-bold uppercase tracking-[0.08em] text-white">
-                  Movers Right Now
+                <h2 className="font-pixel text-[14px] font-bold text-[#F5F5F7]">
+                  Movers right now
                 </h2>
               </div>
 
-              <div className="flex items-center border border-white/[0.14]">
+              <div className="flex items-center border border-white/[0.16] divide-x divide-white/[0.16]">
                 <button
                   type="button"
                   onClick={() => setMoversMode('gainers')}
-                  className={`px-2 py-0.5 text-[10px] font-mono font-bold uppercase cursor-pointer ${
+                  className={`px-2.5 py-1 text-[11.5px] font-bold cursor-pointer transition-colors ${
                     moversMode === 'gainers'
-                      ? 'bg-[#00e676] text-black'
-                      : 'text-[#8b949e] hover:text-white'
+                      ? 'bg-[#00DC82] text-[#060607]'
+                      : 'text-[#A1A7B3] hover:text-[#F5F5F7]'
                   }`}
                 >
                   Up
@@ -737,10 +795,10 @@ export function PulseView() {
                 <button
                   type="button"
                   onClick={() => setMoversMode('losers')}
-                  className={`px-2 py-0.5 text-[10px] font-mono font-bold uppercase cursor-pointer ${
+                  className={`px-2.5 py-1 text-[11.5px] font-bold cursor-pointer transition-colors ${
                     moversMode === 'losers'
-                      ? 'bg-[#ff3b30] text-black'
-                      : 'text-[#8b949e] hover:text-white'
+                      ? 'bg-[#FF453A] text-[#060607]'
+                      : 'text-[#A1A7B3] hover:text-[#F5F5F7]'
                   }`}
                 >
                   Down
@@ -748,49 +806,51 @@ export function PulseView() {
               </div>
             </div>
 
-            <div className="divide-y divide-white/[0.08] border border-white/[0.14]">
+            <div className="divide-y divide-white/[0.06] border border-white/[0.12] bg-[#0B0C0E]">
               {liveMovers.map((asset) => {
                 const clean = getCleanAssetDisplay(asset);
                 const up = (asset.price_change_24h ?? 0) >= 0;
                 return (
                   <Link
                     key={asset.coingecko_id}
-                    href={`/asset/${asset.coingecko_id}`}
-                    className="flex items-center justify-between gap-2.5 px-3 py-2.5 hover:bg-white/[0.04] transition-colors"
+                    href={`/asset/${getAssetRouteSlug(asset)}`}
+                    className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 hover:bg-[#111317] transition-colors"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <AssetAvatar
                         name={clean.displayName}
                         symbol={clean.displaySymbol}
                         src={asset.image_url}
-                        size={24}
+                        size={26}
                       />
                       <div className="min-w-0">
-                        <div className="text-[12.5px] font-semibold text-white truncate leading-tight">
+                        <div className="text-[13px] font-semibold text-[#F5F5F7] truncate leading-tight">
                           {clean.displayName}
                         </div>
-                        <div className="text-[10.5px] font-mono text-[#767b85]">
+                        <div className="text-[11.5px] text-[#7C8391]">
                           {clean.displaySymbol} · {clean.providerShort}
                         </div>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-2.5 shrink-0">
-                      {Array.isArray(asset.sparkline_7d) && asset.sparkline_7d.length > 2 && (
-                        <Sparkline
-                          data={asset.sparkline_7d}
-                          positive={up}
-                          width={42}
-                          height={18}
-                        />
-                      )}
-                      <div className="text-right font-mono tabular-nums min-w-[58px]">
-                        <div className="text-[12px] text-white leading-tight">
+                      {Array.isArray(asset.sparkline_7d) &&
+                        asset.sparkline_7d.length > 2 && (
+                          <Sparkline
+                            data={asset.sparkline_7d}
+                            positive={up}
+                            width={42}
+                            height={18}
+                            showFill={false}
+                          />
+                        )}
+                      <div className="text-right tabular-nums min-w-[58px]">
+                        <div className="text-[12.5px] font-medium text-[#F5F5F7] leading-tight">
                           {formatPrice(asset.price_usd)}
                         </div>
                         <div
-                          className={`text-[11px] font-bold leading-tight ${
-                            up ? 'text-[#00e676]' : 'text-[#ff3b30]'
+                          className={`text-[12px] font-bold leading-tight ${
+                            up ? 'text-[#00DC82]' : 'text-[#FF453A]'
                           }`}
                         >
                           {formatPercent(asset.price_change_24h)}
@@ -803,25 +863,25 @@ export function PulseView() {
             </div>
           </section>
 
-          {/* Panel 3: Instant Copilot Queries */}
+          {/* Panel 3: Quick Desk Prompts */}
           <section className="p-4 sm:p-5">
-            <div className="text-[11px] font-mono font-bold uppercase tracking-[0.08em] text-[#767b85] mb-2.5">
-              Quick Desk Prompts
-            </div>
-            <div className="space-y-1.5">
+            <h2 className="font-pixel text-[13px] font-bold text-[#A1A7B3] mb-3">
+              Quick desk prompts
+            </h2>
+            <div className="space-y-2">
               {[
-                'Which multi-issuer spread is most actionable right now?',
-                'What’s driving today’s biggest stock & ETF moves?',
-                'Compare PAXG vs XAUT0 liquidity and pricing',
+                'Which multi-issuer spread has the deepest liquidity right now?',
+                'What is driving today’s biggest stock and ETF moves?',
+                'Compare PAXG vs XAUT0 liquidity and pricing on Solana',
               ].map((prompt) => (
                 <button
                   key={prompt}
                   type="button"
                   onClick={() => openCopilot({ initialPrompt: prompt })}
-                  className="w-full text-left px-3 py-2 border border-white/[0.12] hover:border-[#FF5500] text-[12px] text-[#c4c9d4] hover:text-white flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                  className="w-full text-left px-3.5 py-2.5 bg-[#0B0C0E] border border-white/[0.12] hover:border-[#FF4F00] text-[12.5px] text-[#D4D8E0] hover:text-[#F5F5F7] flex items-center justify-between gap-2 transition-colors cursor-pointer"
                 >
-                  <span className="truncate">{prompt}</span>
-                  <ArrowUpRight className="w-3.5 h-3.5 text-[#FF5500] shrink-0" />
+                  <span>{prompt}</span>
+                  <ArrowUpRight className="w-3.5 h-3.5 text-[#FF4F00] shrink-0" />
                 </button>
               ))}
             </div>

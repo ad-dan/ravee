@@ -82,9 +82,52 @@ export interface CopilotCitation {
   symbol: string;
   name: string;
   issuer?: string;
+  solana_mint?: string;
   price_usd: number | null;
   price_change_24h: number | null;
   dex_liquidity_usd: number | null;
+}
+
+export interface SwapOrderRequest {
+  side: 'buy' | 'sell';
+  assetMint: string;
+  amountUi: number;
+  taker?: string;
+}
+
+export interface SwapOrderResponse {
+  inputMint: string;
+  outputMint: string;
+  inputDecimals: number;
+  outputDecimals: number;
+  inAmount: string;
+  outAmount: string;
+  inAmountUi: number;
+  outAmountUi: number;
+  inUsdValue: number | null;
+  outUsdValue: number | null;
+  priceImpactPct: number | null;
+  slippageBps: number | null;
+  gasless: boolean;
+  router: string | null;
+  swapType: string | null;
+  routeLabels: string[];
+  requestId: string | null;
+  lastValidBlockHeight: string | number | null;
+  transaction: string | null;
+  error?: string;
+}
+
+export interface SwapExecuteRequest {
+  signedTransaction: string;
+  requestId: string;
+  lastValidBlockHeight?: string | number | null;
+}
+
+export interface SwapExecuteResponse {
+  status: 'Success' | 'Failed';
+  signature: string | null;
+  error?: string;
 }
 
 export interface CopilotResponse {

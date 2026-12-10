@@ -9,6 +9,11 @@ const envSchema = z.object({
     .string()
     .url()
     .default('https://pro-api.coingecko.com/api/v3'),
+  JUPITER_API_KEY: z.string().optional().default(''),
+  SOLANA_RPC_URL: z
+    .string()
+    .url()
+    .default('https://api.mainnet-beta.solana.com'),
   SUPABASE_URL: z.string().url('SUPABASE_URL must be a valid URL'),
   SUPABASE_SERVICE_ROLE_KEY: z
     .string()

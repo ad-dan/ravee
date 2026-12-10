@@ -1,84 +1,172 @@
 @import "tailwindcss";
 
 :root {
-  /* Sharp Teenage Engineering Web Palette: Pure Black, Crisp White, Solid International Orange */
-  --bg-black: #000000;
-  --bg-subtle: #0a0a0a;
-  --te-orange: #ff5500;
-  --te-orange-hover: #ff6a1f;
-  --te-white: #ffffff;
+  /* Ravee Design System: Industrial Matte Black, Warm Bone White, Electric Orange */
+  --surface-canvas: #060607;
+  --surface-base: #0b0c0e;
+  --surface-raised: #111317;
+  --surface-inset: #08090b;
+  --surface-warm: #f5f2eb;
 
-  --line-grid: rgba(255, 255, 255, 0.14);
-  --line-subtle: rgba(255, 255, 255, 0.08);
+  --border-grid: rgba(255, 255, 255, 0.11);
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --border-dashed: rgba(255, 255, 255, 0.24);
 
-  --text-primary: #ffffff;
-  --text-secondary: #a8adb8;
-  --text-muted: #767b85;
+  --accent-orange: #ff4f00;
+  --accent-orange-hover: #ff661f;
+  --accent-orange-soft: rgba(255, 79, 0, 0.12);
 
-  --market-up: #00e676;
-  --market-down: #ff3b30;
+  --market-up: #00dc82;
+  --market-up-soft: rgba(0, 220, 130, 0.11);
+  --market-down: #ff453a;
+  --market-down-soft: rgba(255, 69, 58, 0.11);
+  --accent-amber: #f5b800;
+  --accent-lime: #c8ff2e;
+
+  --text-primary: #f5f5f7;
+  --text-secondary: #a1a7b3;
+  --text-muted: #7c8391;
 
   --ease-sharp: cubic-bezier(0.22, 1, 0.36, 1);
+  --target-size: 24px;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --target-size: 44px;
+  }
 }
 
 * {
   box-sizing: border-box;
 }
 
+html {
+  scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+}
+
 html,
 body {
-  background-color: var(--bg-black);
+  background-color: var(--surface-canvas);
   color: var(--text-primary);
   font-family: var(--font-sans), -apple-system, BlinkMacSystemFont, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   color-scheme: dark;
   min-height: 100%;
-  overflow-x: hidden;
+  overflow-wrap: break-word;
 }
 
-/* Flat solid International Orange button/block */
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+p,
+li {
+  text-wrap: pretty;
+}
+
+img,
+video {
+  max-inline-size: 100%;
+}
+
+:where(a, code) {
+  overflow-wrap: anywhere;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-orange);
+  outline-offset: 2px;
+}
+
+.te-dashed-slot input:focus-visible,
+.te-dashed-slot input:focus {
+  outline: none;
+}
+
+/* Native <dialog> modal scroll containment & backdrop */
+dialog:modal {
+  overscroll-behavior: contain;
+  margin: auto;
+  max-width: calc(100vw - 1.5rem);
+  max-height: calc(100dvh - 1.5rem);
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: var(--text-primary);
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(4, 4, 6, 0.82);
+  backdrop-filter: blur(6px);
+}
+
+/* Tactile hardware button primitives (explicit transitions only) */
 .te-btn-orange {
-  background-color: var(--te-orange);
-  color: #000000;
-  transition: background-color 140ms var(--ease-sharp);
+  background-color: var(--accent-orange);
+  color: #060607;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  transition:
+    background-color 140ms var(--ease-sharp),
+    transform 100ms var(--ease-sharp),
+    opacity 140ms var(--ease-sharp);
 }
 
-.te-btn-orange:hover {
-  background-color: var(--te-orange-hover);
+.te-btn-orange:hover:not(:disabled) {
+  background-color: var(--accent-orange-hover);
 }
 
-/* Stark inverted white button/block */
+.te-btn-orange:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
 .te-btn-white {
+  background-color: var(--surface-warm);
+  color: #060607;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  transition:
+    background-color 140ms var(--ease-sharp),
+    transform 100ms var(--ease-sharp);
+}
+
+.te-btn-white:hover:not(:disabled) {
   background-color: #ffffff;
-  color: #000000;
-  transition: background-color 140ms var(--ease-sharp);
 }
 
-.te-btn-white:hover {
-  background-color: #e6e6e6;
+.te-btn-white:active:not(:disabled) {
+  transform: translateY(1px);
 }
 
-/* Sharp outline control */
 .te-btn-outline {
-  background-color: #000000;
-  color: #ffffff;
-  border: 1px solid rgba(255, 255, 255, 0.22);
+  background-color: var(--surface-base);
+  color: var(--text-primary);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   transition:
     background-color 140ms var(--ease-sharp),
     border-color 140ms var(--ease-sharp),
-    color 140ms var(--ease-sharp);
+    color 140ms var(--ease-sharp),
+    transform 100ms var(--ease-sharp);
 }
 
-.te-btn-outline:hover {
-  border-color: #ffffff;
-  background-color: rgba(255, 255, 255, 0.06);
+.te-btn-outline:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.42);
+  background-color: var(--surface-raised);
 }
 
-/* Signature Teenage Engineering dashed utility slot (inspired by TP-7 ref #2) */
+.te-btn-outline:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+/* Signature Teenage Engineering recessed dashed utility slot */
 .te-dashed-slot {
-  background-color: #000000;
-  border: 1px dashed rgba(255, 255, 255, 0.32);
+  background-color: var(--surface-inset);
+  border: 1px dashed var(--border-dashed);
   transition:
     border-color 140ms var(--ease-sharp),
     background-color 140ms var(--ease-sharp);
@@ -86,8 +174,27 @@ body {
 
 .te-dashed-slot:hover,
 .te-dashed-slot:focus-within {
-  border-color: #ff5500;
-  background-color: rgba(255, 255, 255, 0.02);
+  border-color: var(--accent-orange);
+  background-color: rgba(255, 79, 0, 0.03);
+}
+
+.te-panel-header {
+  background-color: var(--surface-base);
+  border-bottom: 1px solid var(--border-grid);
+}
+
+.te-keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text-secondary);
+  background-color: var(--surface-raised);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.5);
 }
 
 .tabular-nums {
@@ -95,8 +202,44 @@ body {
 }
 
 .font-pixel {
-  font-family: var(--font-pixel), monospace;
+  font-family: var(--font-pixel), var(--font-sans), sans-serif;
   font-variant-numeric: tabular-nums;
+}
+
+@keyframes te-led-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 rgba(0, 220, 130, 0.5);
+  }
+  50% {
+    opacity: 0.72;
+    box-shadow: 0 0 0 4px rgba(0, 220, 130, 0);
+  }
+}
+
+.te-led-pulse {
+  animation: te-led-pulse 2.2s var(--ease-sharp) infinite;
+}
+
+@keyframes ravee-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.ravee-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.04) 25%,
+    rgba(255, 255, 255, 0.09) 50%,
+    rgba(255, 255, 255, 0.04) 75%
+  );
+  background-size: 200% 100%;
+  animation: ravee-shimmer 1.6s ease-in-out infinite;
 }
 
 ::-webkit-scrollbar {
@@ -105,20 +248,20 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: #000000;
+  background: var(--surface-canvas);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.18);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #ff5500;
+  background: var(--accent-orange);
 }
 
 ::selection {
-  background: #ff5500;
-  color: #000000;
+  background: var(--accent-orange);
+  color: #060607;
 }
 
 @keyframes ravee-ticker {
@@ -133,11 +276,19 @@ body {
 .ravee-ticker-track {
   display: flex;
   width: max-content;
-  animation: ravee-ticker 38s linear infinite;
+  animation: ravee-ticker 44s linear infinite;
 }
 
 .ravee-ticker-wrap:hover .ravee-ticker-track {
   animation-play-state: paused;
+}
+
+/* Touch targets for interactive controls inside toolbars & nav */
+@media (pointer: coarse) {
+  .touch-target {
+    min-height: 44px;
+    min-width: 44px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
