@@ -3,27 +3,14 @@ import {
   type RwaAsset,
   type RwaAssetNewsItem,
 } from '@ravee/shared';
+import { decodeHtmlEntities } from './news-sources.js';
 
 const CACHE_TTL_MS = 5 * 60_000;
 const cache = new Map<string, { expiresAt: number; items: RwaAssetNewsItem[] }>();
 
-function decodeEntities(str: string): string {
-  return str
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;|&#x27;/g, "'")
-    .replace(/&nbsp;/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 function extractTag(block: string, tag: string): string {
   const m = block.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`, 'i'));
-  return m ? decodeEntities(m[1]) : '';
+  return m ? decodeHtmlEntities(m[1]) : '';
 }
 
 function parseIsoDate(raw: string): string {

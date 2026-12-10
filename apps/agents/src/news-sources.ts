@@ -42,17 +42,53 @@ const RSS_FEEDS: Array<{ name: string; url: string }> = [
   },
 ];
 
-function decodeHtmlEntities(str: string): string {
-  return str
+const NAMED_HTML_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  lsquo: '\u2018',
+  rsquo: '\u2019',
+  ldquo: '\u201c',
+  rdquo: '\u201d',
+  mdash: '\u2014',
+  ndash: '\u2013',
+  hellip: '\u2026',
+  euro: '\u20ac',
+  pound: '\u00a3',
+  yen: '\u00a5',
+  cent: '\u00a2',
+  copy: '\u00a9',
+  reg: '\u00ae',
+  trade: '\u2122',
+};
+
+function decodeEntityPass(str: string): string {
+  return str.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g, (full, body: string) => {
+    if (body.startsWith('#x') || body.startsWith('#X')) {
+      const code = Number.parseInt(body.slice(2), 16);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : full;
+    }
+    if (body.startsWith('#')) {
+      const code = Number.parseInt(body.slice(1), 10);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : full;
+    }
+    return NAMED_HTML_ENTITIES[body.toLowerCase()] ?? full;
+  });
+}
+
+export function decodeHtmlEntities(str: string): string {
+  // Run two decode passes to handle double-encoded entities (e.g. &amp;#x2018;)
+  const stripped = str
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&#x27;/g, "'")
-    .replace(/&nbsp;/g, ' ')
+    .replace(/<[^>]+>/g, ' ');
+  return decodeEntityPass(decodeEntityPass(stripped))
     .replace(/\s+/g, ' ')
     .trim();
 }
