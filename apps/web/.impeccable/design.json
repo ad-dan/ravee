@@ -1,0 +1,333 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-12T01:50:00+08:00",
+  "title": "Design System: Ravee",
+  "extensions": {
+    "colorMeta": {
+      "signal-orange": {
+        "role": "primary",
+        "displayName": "Signal Orange",
+        "canonical": "#ff7a00",
+        "tonalRamp": ["#2d1400", "#592800", "#8c4100", "#c45c00", "#ff7a00", "#ff993d", "#ffbf85", "#ffead6"]
+      },
+      "signal-orange-hover": {
+        "role": "primary",
+        "displayName": "Signal Orange Hover",
+        "canonical": "#ff8f24",
+        "tonalRamp": ["#301700", "#613004", "#994e0c", "#cf6e18", "#ff8f24", "#ffa857", "#ffca96", "#ffefe0"]
+      },
+      "signal-orange-soft": {
+        "role": "primary",
+        "displayName": "Signal Orange Soft",
+        "canonical": "rgba(255, 122, 0, 0.12)",
+        "tonalRamp": ["#190e06", "#29170a", "#3d220f", "#573116", "#7a461f", "#a6622f", "#d48f5c", "#f5d3ba"]
+      },
+      "phosphor-green": {
+        "role": "secondary",
+        "displayName": "Phosphor Green",
+        "canonical": "#00dc82",
+        "tonalRamp": ["#002917", "#00522f", "#00804b", "#00b068", "#00dc82", "#47eb9f", "#96f5c7", "#dbfce9"]
+      },
+      "phosphor-green-soft": {
+        "role": "secondary",
+        "displayName": "Phosphor Green Soft",
+        "canonical": "rgba(0, 220, 130, 0.11)",
+        "tonalRamp": ["#061912", "#0b291d", "#123d2c", "#1b573f", "#277a59", "#3ba67b", "#6fd4ab", "#c4f5e0"]
+      },
+      "signal-crimson": {
+        "role": "secondary",
+        "displayName": "Signal Crimson",
+        "canonical": "#ff3b5c",
+        "tonalRamp": ["#330811", "#661221", "#9e1d34", "#d62a47", "#ff3b5c", "#ff6b84", "#ffa3b3", "#ffe0e5"]
+      },
+      "signal-crimson-soft": {
+        "role": "secondary",
+        "displayName": "Signal Crimson Soft",
+        "canonical": "rgba(255, 59, 92, 0.11)",
+        "tonalRamp": ["#1a090d", "#2b1017", "#421823", "#5e2433", "#823449", "#ad4c66", "#d98299", "#f7cdd8"]
+      },
+      "telemetry-amber": {
+        "role": "secondary",
+        "displayName": "Telemetry Amber",
+        "canonical": "#f5b800",
+        "tonalRamp": ["#2e2200", "#594300", "#8c6900", "#c29200", "#f5b800", "#ffce42", "#ffe28a", "#fff5d6"]
+      },
+      "voltage-lime": {
+        "role": "secondary",
+        "displayName": "Voltage Lime",
+        "canonical": "#c8ff2e",
+        "tonalRamp": ["#202b00", "#425900", "#688c00", "#96c700", "#c8ff2e", "#d9ff6b", "#eaffad", "#f7ffe0"]
+      },
+      "anodized-obsidian": {
+        "role": "neutral",
+        "displayName": "Anodized Obsidian",
+        "canonical": "#060607",
+        "tonalRamp": ["#060607", "#141518", "#27292e", "#40434a", "#5f636e", "#878c99", "#babfc9", "#ebedf0"]
+      },
+      "chassis-base": {
+        "role": "neutral",
+        "displayName": "Chassis Base",
+        "canonical": "#0b0c0e",
+        "tonalRamp": ["#0b0c0e", "#191b20", "#2c2f37", "#464a54", "#666b78", "#8e94a3", "#bfc4d0", "#edeff2"]
+      },
+      "panel-raised": {
+        "role": "neutral",
+        "displayName": "Panel Raised",
+        "canonical": "#111317",
+        "tonalRamp": ["#0a0b0e", "#111317", "#242830", "#3d424f", "#5e6575", "#868ea0", "#b8bfcc", "#eaecef"]
+      },
+      "recessed-well": {
+        "role": "neutral",
+        "displayName": "Recessed Well",
+        "canonical": "#08090b",
+        "tonalRamp": ["#08090b", "#16181c", "#292c33", "#434752", "#626775", "#8a909e", "#bcc1cc", "#eceef2"]
+      },
+      "warm-bone": {
+        "role": "neutral",
+        "displayName": "Warm Bone",
+        "canonical": "#f5f2eb",
+        "tonalRamp": ["#242320", "#3d3b36", "#5c5952", "#807c72", "#a8a397", "#cfcac0", "#e6e2d8", "#f5f2eb"]
+      },
+      "chalk-primary": {
+        "role": "neutral",
+        "displayName": "Chalk Primary",
+        "canonical": "#f5f5f7",
+        "tonalRamp": ["#1d1d21", "#36363d", "#54555e", "#767782", "#9c9da8", "#c2c3cc", "#dfe0e6", "#f5f5f7"]
+      },
+      "steel-secondary": {
+        "role": "neutral",
+        "displayName": "Steel Secondary",
+        "canonical": "#a1a7b3",
+        "tonalRamp": ["#181a1f", "#2e323b", "#484e5c", "#666d7d", "#858c9c", "#a1a7b3", "#c9cdd6", "#eceef2"]
+      },
+      "slate-muted": {
+        "role": "neutral",
+        "displayName": "Slate Muted",
+        "canonical": "#7c8391",
+        "tonalRamp": ["#17191f", "#2b2f38", "#434854", "#5e6473", "#7c8391", "#9ea4b0", "#c7cbd4", "#eceef2"]
+      },
+      "hairline-grid": {
+        "role": "neutral",
+        "displayName": "Hairline Grid",
+        "canonical": "rgba(255, 255, 255, 0.11)",
+        "tonalRamp": ["#18181a", "#2b2b2e", "#45454a", "#636369", "#85858c", "#ababaf", "#d1d1d6", "#f2f2f5"]
+      },
+      "hairline-subtle": {
+        "role": "neutral",
+        "displayName": "Hairline Subtle",
+        "canonical": "rgba(255, 255, 255, 0.06)",
+        "tonalRamp": ["#141416", "#262629", "#3f3f45", "#5c5c63", "#7d7d85", "#a3a3ab", "#ccccd1", "#f0f0f2"]
+      },
+      "hairline-strong": {
+        "role": "neutral",
+        "displayName": "Hairline Strong",
+        "canonical": "rgba(255, 255, 255, 0.22)",
+        "tonalRamp": ["#1f1f24", "#383840", "#54545e", "#737380", "#9696a3", "#b8b8c2", "#d9d9e0", "#f5f5f7"]
+      },
+      "hairline-dashed": {
+        "role": "neutral",
+        "displayName": "Hairline Dashed",
+        "canonical": "rgba(255, 255, 255, 0.24)",
+        "tonalRamp": ["#212126", "#3a3a42", "#575761", "#767682", "#9999a6", "#babac4", "#dcdce3", "#f5f5f7"]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Monumental landing hero headline in Doto dot-matrix, constrained to 16ch."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Lowercase ravee brand wordmarks and prominent dot-matrix section headers."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Card titles, empty-state headings, and panel section headers."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Navigation links, descriptions, and readable prose."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Table cells, hardware buttons, dropdown triggers, telemetry metrics, and change pills with tabular numerals."
+      },
+      "micro": {
+        "displayName": "Micro",
+        "purpose": "SideRail labels, keycap shortcuts, liquidity tier tags, and ticker-strip mode badges."
+      }
+    },
+    "shadows": [
+      {
+        "name": "button-bevel-orange",
+        "value": "inset 0 1px 0 rgba(255, 255, 255, 0.24)",
+        "purpose": "Subtle upper edge highlight on primary Signal Orange hardware buttons."
+      },
+      {
+        "name": "button-bevel-warm",
+        "value": "inset 0 1px 0 rgba(255, 255, 255, 0.6)",
+        "purpose": "Crisp upper edge highlight on Warm Bone hardware buttons."
+      },
+      {
+        "name": "keycap-inset",
+        "value": "inset 0 -1px 0 rgba(0, 0, 0, 0.5)",
+        "purpose": "Recessed lower lip on physical keycap shortcut badges."
+      },
+      {
+        "name": "popover-float",
+        "value": "0 16px 40px rgba(0, 0, 0, 0.8)",
+        "purpose": "Deep grounding shadow reserved exclusively for floating dropdown overlays."
+      },
+      {
+        "name": "led-pulse",
+        "value": "0 0 0 4px rgba(0, 220, 130, 0)",
+        "purpose": "2.2s radial live telemetry halo on active phosphor-green status LEDs."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-sharp",
+        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Primary hardware easing curve for buttons, dialogs, rail detents, and micro-interactions."
+      },
+      {
+        "name": "duration-press",
+        "value": "100ms",
+        "purpose": "Mechanical 1px downward press detent on buttons and tactile chips."
+      },
+      {
+        "name": "duration-control",
+        "value": "140ms",
+        "purpose": "Color and border transitions on buttons, outline controls, and dashed slots."
+      },
+      {
+        "name": "duration-dialog",
+        "value": "160ms",
+        "purpose": "Modal, bottom-sheet, and route-stage OLED entrance transitions (80ms under reduced motion)."
+      },
+      {
+        "name": "duration-tick",
+        "value": "520ms",
+        "purpose": "Single-pulse uptick/downtick flash on live PriceFlash updates."
+      },
+      {
+        "name": "duration-led",
+        "value": "2200ms",
+        "purpose": "Continuous live LED and chart endpoint ring pulse."
+      }
+    ],
+    "breakpoints": [
+      { "name": "sm", "value": "640px" },
+      { "name": "md", "value": "768px" },
+      { "name": "lg", "value": "1024px" },
+      { "name": "xl", "value": "1280px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Orange Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "High-visibility Signal Orange hardware key for primary actions like Launch App, Swap, and Connect Wallet.",
+      "html": "<button type=\"button\" class=\"ds-btn-orange\">Launch app <svg class=\"ds-icon\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\"><path d=\"M3 8h10M9 4l4 4-4 4\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"square\"/></svg></button>",
+      "css": ".ds-btn-orange { display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; background: #ff7a00; color: #060607; border: none; border-radius: 0; font-family: Geist, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 13px; font-weight: 700; line-height: 1.25; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24); cursor: pointer; transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1), transform 100ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-btn-orange:hover { background: #ff8f24; } .ds-btn-orange:active { transform: translateY(1px); } .ds-btn-orange:focus-visible { outline: 2px solid #ff7a00; outline-offset: 2px; } .ds-btn-orange .ds-icon { width: 14px; height: 14px; }"
+    },
+    {
+      "name": "Warm Bone Button",
+      "kind": "button",
+      "refersTo": "button-warm",
+      "description": "Inverted Warm Bone hardware key for secondary high-contrast confirmations on dark surfaces.",
+      "html": "<button type=\"button\" class=\"ds-btn-warm\">Create basket</button>",
+      "css": ".ds-btn-warm { display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; background: #f5f2eb; color: #060607; border: none; border-radius: 0; font-family: Geist, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 13px; font-weight: 700; line-height: 1.25; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6); cursor: pointer; transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1), transform 100ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-btn-warm:hover { background: #ffffff; } .ds-btn-warm:active { transform: translateY(1px); } .ds-btn-warm:focus-visible { outline: 2px solid #ff7a00; outline-offset: 2px; }"
+    },
+    {
+      "name": "Outline Hardware Button",
+      "kind": "button",
+      "refersTo": "button-outline",
+      "description": "Matte chassis-base button with a 1px hairline border for secondary actions and Copilot triggers.",
+      "html": "<button type=\"button\" class=\"ds-btn-outline\"><svg class=\"ds-icon-orange\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\"><path d=\"M3 4l4 4-4 4M8 12h5\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"square\"/></svg><span>Ask Ravee</span><span class=\"ds-keycap\">⌘J</span></button>",
+      "css": ".ds-btn-outline { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; background: #0b0c0e; color: #f5f5f7; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 0; font-family: Geist, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 13px; font-weight: 600; line-height: 1.25; cursor: pointer; transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms cubic-bezier(0.22, 1, 0.36, 1), transform 100ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-btn-outline:hover { background: #111317; border-color: rgba(255, 255, 255, 0.42); } .ds-btn-outline:active { transform: translateY(1px); } .ds-btn-outline:focus-visible { outline: 2px solid #ff7a00; outline-offset: 2px; } .ds-icon-orange { width: 14px; height: 14px; color: #ff7a00; } .ds-keycap { display: inline-flex; align-items: center; justify-content: center; padding: 2px 6px; font-size: 11px; font-weight: 600; line-height: 1.2; color: #a1a7b3; background: #111317; border: 1px solid rgba(255, 255, 255, 0.16); box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.5); }"
+    },
+    {
+      "name": "Recessed Dashed Slot",
+      "kind": "input",
+      "refersTo": "dashed-slot",
+      "description": "Signature Teenage Engineering recessed dashed utility slot for command search and filter inputs.",
+      "html": "<button type=\"button\" class=\"ds-dashed-slot\"><svg class=\"ds-slot-icon\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\"><circle cx=\"7\" cy=\"7\" r=\"4.5\" stroke=\"currentColor\" stroke-width=\"1.5\"/><path d=\"M10.5 10.5L14 14\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"square\"/></svg><span>Search markets</span><span class=\"ds-slot-keycap\">⌘K</span></button>",
+      "css": ".ds-dashed-slot { display: inline-flex; align-items: center; gap: 10px; padding: 7px 14px; background: #08090b; color: #a1a7b3; border: 1px dashed rgba(255, 255, 255, 0.24); border-radius: 0; font-family: Geist, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 13px; font-weight: 500; cursor: pointer; transition: border-color 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms cubic-bezier(0.22, 1, 0.36, 1), color 140ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-dashed-slot:hover, .ds-dashed-slot:focus-visible { border-color: #ff7a00; background: rgba(255, 122, 0, 0.03); color: #f5f5f7; outline: none; } .ds-slot-icon { width: 14px; height: 14px; color: #ff7a00; } .ds-slot-keycap { display: inline-flex; align-items: center; justify-content: center; padding: 2px 6px; font-size: 11px; font-weight: 600; line-height: 1.2; color: #a1a7b3; background: #111317; border: 1px solid rgba(255, 255, 255, 0.16); box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.5); }"
+    },
+    {
+      "name": "Market Change Pill",
+      "kind": "chip",
+      "refersTo": "change-pill-up",
+      "description": "Sharp-edged directional percentage readout pairing tabular numerals with Phosphor Green or Signal Crimson.",
+      "html": "<div class=\"ds-pill-row\"><span class=\"ds-change-up\"><span class=\"ds-tri\">▲</span>+4.18%</span><span class=\"ds-change-down\"><span class=\"ds-tri\">▼</span>-1.42%</span></div>",
+      "css": ".ds-pill-row { display: inline-flex; gap: 8px; font-family: Geist, -apple-system, BlinkMacSystemFont, sans-serif; font-variant-numeric: tabular-nums; } .ds-change-up, .ds-change-down { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 78px; padding: 4px 10px; font-size: 13px; font-weight: 600; border-radius: 0; } .ds-change-up { background: rgba(0, 220, 130, 0.10); border: 1px solid rgba(0, 220, 130, 0.30); color: #00dc82; } .ds-change-down { background: rgba(255, 59, 92, 0.10); border: 1px solid rgba(255, 59, 92, 0.30); color: #ff3b5c; } .ds-tri { font-size: 9px; line-height: 1; }"
+    },
+    {
+      "name": "Custom Select Trigger",
+      "kind": "input",
+      "refersTo": "select-trigger",
+      "description": "38px matte-black dropdown trigger with hairline border and Signal Orange open state.",
+      "html": "<button type=\"button\" class=\"ds-select\"><span>All Issuers</span><svg class=\"ds-chevron\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\"><path d=\"M4 6l4 4 4-4\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"square\"/></svg></button>",
+      "css": ".ds-select { display: inline-flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 164px; min-height: 38px; padding: 8px 14px; background: #0b0c0e; color: #f5f5f7; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 0; font-family: Geist, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 13px; font-weight: 500; cursor: pointer; transition: border-color 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-select:hover { border-color: rgba(255, 255, 255, 0.40); background: #111317; } .ds-select:focus-visible { border-color: #ff7a00; background: #111317; outline: none; } .ds-chevron { width: 14px; height: 14px; color: #a1a7b3; }"
+    },
+    {
+      "name": "SideRail Nav Cells",
+      "kind": "nav",
+      "refersTo": "rail-item-active",
+      "description": "76px × 68px stacked desktop navigation cells with a 3px left Signal Orange active detent.",
+      "html": "<nav class=\"ds-rail\" aria-label=\"Preview navigation\"><a href=\"#\" class=\"ds-rail-cell ds-rail-active\"><span class=\"ds-rail-detent\"></span><svg class=\"ds-rail-icon\" viewBox=\"0 0 18 18\" fill=\"none\" aria-hidden=\"true\"><path d=\"M2 10h3l2.2-5 3.2 8 2.1-3H16\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"square\"/></svg><span>Markets</span></a><a href=\"#\" class=\"ds-rail-cell\"><svg class=\"ds-rail-icon\" viewBox=\"0 0 18 18\" fill=\"none\" aria-hidden=\"true\"><path d=\"M3 6l6-3 6 3-6 3-6-3ZM3 9.5l6 3 6-3M3 13l6 3 6-3\" stroke=\"currentColor\" stroke-width=\"1.4\"/></svg><span>Baskets</span></a></nav>",
+      "css": ".ds-rail { display: inline-flex; flex-direction: column; width: 76px; background: #060607; border: 1px solid rgba(255, 255, 255, 0.11); font-family: Geist, -apple-system, BlinkMacSystemFont, sans-serif; } .ds-rail-cell { position: relative; height: 68px; width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-decoration: none; font-size: 11px; font-weight: 600; line-height: 1; color: #a1a7b3; background: #060607; border-bottom: 1px solid rgba(255, 255, 255, 0.11); transition: background-color 150ms, color 150ms; } .ds-rail-cell:last-child { border-bottom: none; } .ds-rail-cell:hover { background: #0b0c0e; color: #f5f5f7; } .ds-rail-cell:focus-visible { outline: 2px solid #ff7a00; outline-offset: -2px; } .ds-rail-active { background: #111317; color: #f5f5f7; } .ds-rail-active .ds-rail-icon { color: #ff7a00; } .ds-rail-detent { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: #ff7a00; } .ds-rail-icon { width: 18px; height: 18px; }"
+    },
+    {
+      "name": "Liquidity VU Meter",
+      "kind": "custom",
+      "description": "Eight-segment logarithmic liquidity meter with Signal Orange peak bars and tabular USD readout.",
+      "html": "<div class=\"ds-vu\"><div class=\"ds-vu-bars\" aria-label=\"Liquidity 7 of 8\"><span class=\"ds-bar ds-lit\" style=\"height:5px\"></span><span class=\"ds-bar ds-lit\" style=\"height:6px\"></span><span class=\"ds-bar ds-lit\" style=\"height:7px\"></span><span class=\"ds-bar ds-lit\" style=\"height:8px\"></span><span class=\"ds-bar ds-lit\" style=\"height:9px\"></span><span class=\"ds-bar ds-lit\" style=\"height:10px\"></span><span class=\"ds-bar ds-peak\" style=\"height:11px\"></span><span class=\"ds-bar ds-dim\" style=\"height:12px\"></span></div><span class=\"ds-vu-val\">$1.84M</span><span class=\"ds-vu-tier\">High</span></div>",
+      "css": ".ds-vu { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; background: #0b0c0e; border: 1px solid rgba(255, 255, 255, 0.11); font-family: Geist, -apple-system, BlinkMacSystemFont, sans-serif; font-variant-numeric: tabular-nums; } .ds-vu-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; } .ds-bar { width: 3px; display: block; } .ds-lit { background: #f5f5f7; } .ds-peak { background: #ff7a00; } .ds-dim { background: rgba(255, 255, 255, 0.14); } .ds-vu-val { font-size: 13px; color: #a1a7b3; } .ds-vu-tier { font-size: 11px; font-weight: 600; color: #00dc82; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Pocket Field Instrument",
+    "overview": "Ravee treats 24/7 Solana real-world asset trading like operating a precision matte-black synthesizer or handheld measurement instrument. Every screen is laid out on a crisp architectural grid of one-pixel hairline dividers, anodized dark surfaces, and high-contrast numeric readouts so live prices, multi-issuer spreads, and DEX liquidity depth read instantaneously without visual clutter.\n\nControls behave like physical hardware rather than generic web widgets: buttons carry razor-sharp corners, a subtle top-edge highlight, and a one-pixel downward press detent; search and utility fields sit inside recessed dashed slots; liquidity reads out on an eight-segment VU meter; and live feeds pulse through restrained phosphor-green LEDs.\n\nWe explicitly reject purple or neon AI gradients, soft rounded SaaS cards, heavy drop-shadow soup, and decorative sparkle chrome. Visual drama comes from disciplined contrast—anodized obsidian paired with a single calibrated electric-orange signal—and live market telemetry.",
+    "keyCharacteristics": [
+      "Zero-radius precision: Sharp 0px corners across panels, buttons, inputs, and chips; circular geometry is reserved strictly for status LEDs and unread count badges.",
+      "Hairline grid architecture: Flat tonal stepping (#060607 -> #0b0c0e -> #111317) separated by 1px translucent white dividers instead of floating shadowed cards.",
+      "Dot-matrix display + clean sans: Doto pixel typography anchors brand wordmarks, monumental headlines, and strip badges, while Geist with tabular numerals drives dense financial tables and copy.",
+      "Tactile hardware micro-feedback: Crisp 100-160ms easing (cubic-bezier(0.22, 1, 0.36, 1)), 1px mechanical press detents, and brief green/crimson tick flashes on live price updates."
+    ],
+    "rules": [
+      {
+        "name": "The One Signal Rule",
+        "body": "Signal Orange (#ff7a00) is reserved for interactive intent, active selection, and peak indicators—never for market direction. Market gain and loss belong exclusively to Phosphor Green (#00dc82) and Signal Crimson (#ff3b5c). Audit test: if an orange element represents a price gain or loss, recolor it immediately.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Lock Rule",
+        "body": "Every price, percentage change, volume, liquidity figure, wallet address snippet, and clock readout must apply tabular-nums (font-variant-numeric: tabular-nums) so live updates never cause horizontal layout jitter.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat Chassis Rule",
+        "body": "Panels, cards, and navigation chrome never cast drop shadows. Use tonal stepping and 1px hairline dividers for structure, reserving shadows solely for floating dropdown overlays and 1px inset hardware bevels.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do keep corners sharp (0px radius) across all panels, buttons, inputs, tables, and chips; reserve 9999px circular geometry strictly for 6px-8px LED status dots and 16px alert count badges.",
+      "Do separate adjacent modules with 1px hairline borders (rgba(255, 255, 255, 0.11)) and matte tonal stepping (#060607, #08090b, #0b0c0e, #111317) instead of drop shadows.",
+      "Do apply tabular-nums to every price, percentage, volume, liquidity figure, address snippet, and clock readout.",
+      "Do use Doto (.font-pixel) deliberately for brand wordmarks, monumental hero headlines, and compact ticker-strip badges while keeping tables, forms, and body copy in Geist.",
+      "Do honor prefers-reduced-motion on all continuous and entrance animations (.te-led-pulse, .te-page-enter, .te-rail-indicator, .ravee-ticker-track, and dialog:modal).",
+      "Do enforce 44px minimum touch targets on coarse pointers (@media (pointer: coarse)) for toolbar and navigation controls."
+    ],
+    "donts": [
+      "Don't introduce purple/neon AI gradients, glassmorphism card soup, rounded pill buttons, or decorative sparkle badges anywhere in the interface.",
+      "Don't use Signal Orange (#ff7a00) to indicate positive or negative price movement; keep market direction strictly Phosphor Green (#00dc82) and Signal Crimson (#ff3b5c).",
+      "Don't apply drop shadows to cards, panels, or navigation chrome; reserve 0 16px 40px rgba(0, 0, 0, 0.8) exclusively for floating dropdown overlays.",
+      "Don't add a light-mode toggle or bright white page surfaces; keep Warm Bone (#f5f2eb) confined to .te-btn-white accents and data series highlights.",
+      "Don't strip :focus-visible outlines (2px solid #ff7a00, 2px offset) except on inputs nested inside .te-dashed-slot where the outer slot border transitions to #ff7a00."
+    ]
+  }
+}

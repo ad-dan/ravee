@@ -154,7 +154,7 @@ export function LandingOscilloscope({ signal, className = '' }: LandingOscillosc
 
     const drawFrame = (nowMs: number) => {
       const time = reducedMotion ? 0 : nowMs * 0.001;
-      const drawProgress = reducedMotion ? 1 : Math.min(1, (nowMs - startTime) / 850);
+      const drawProgress = reducedMotion ? 1 : Math.min(1, (nowMs - startTime) / 350);
       const meta = signalMetaRef.current;
       const freq = CATEGORY_FREQ[meta.category] ?? CATEGORY_FREQ.stocks;
       const target = targetCurveRef.current;
@@ -378,52 +378,6 @@ export function LandingOscilloscope({ signal, className = '' }: LandingOscillosc
       }
       ctx.stroke();
       ctx.restore();
-
-      // 6. Interactive Oscilloscope Reticle & Live Node Lock
-      if (drawProgress > 0.75) {
-        const lockNx = Math.max(0.06, Math.min(0.94, pointer.x));
-        const lockX = padX + lockNx * plotW;
-        const lockY = evaluateY(
-          current,
-          lockNx,
-          time,
-          oscBaseY,
-          oscAmp,
-          0,
-          0.65,
-          freq,
-          pointerPull
-        );
-
-        ctx.save();
-        ctx.strokeStyle = 'rgba(255, 122, 0, 0.28)';
-        ctx.lineWidth = 1;
-        ctx.setLineDash([2, 4]);
-        ctx.beginPath();
-        ctx.moveTo(Math.round(lockX) + 0.5, oscBaseY - oscAmp - 16);
-        ctx.lineTo(Math.round(lockX) + 0.5, oscBaseY + oscAmp + 16);
-        ctx.stroke();
-
-        ctx.strokeStyle = 'rgba(245, 242, 235, 0.16)';
-        ctx.beginPath();
-        ctx.moveTo(lockX + 10, Math.round(lockY) + 0.5);
-        ctx.lineTo(width - 14, Math.round(lockY) + 0.5);
-        ctx.stroke();
-        ctx.restore();
-
-        ctx.save();
-        ctx.strokeStyle = '#FF7A00';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(lockX, lockY, 6.5, 0, Math.PI * 2);
-        ctx.stroke();
-
-        ctx.fillStyle = '#F5F2EB';
-        ctx.beginPath();
-        ctx.arc(lockX, lockY, 2.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
     };
 
     const loop = (now: number) => {

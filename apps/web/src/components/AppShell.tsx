@@ -10,7 +10,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isLanding = pathname === '/';
 
   if (isLanding) {
-    return <main className="min-h-screen w-full">{children}</main>;
+    return <>{children}</>;
   }
 
   return (
