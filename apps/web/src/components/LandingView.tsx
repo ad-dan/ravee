@@ -11,7 +11,13 @@ import {
   type RwaCategory,
 } from '@ravee/shared';
 import { fetchAssets, fetchOverview } from '@/lib/api';
-import { formatCompactUsd, formatPercent, formatPrice } from '@/lib/format';
+import {
+  formatCompactUsd,
+  formatPercent,
+  formatPrice,
+  getMarketClockStatus,
+  type MarketClockStatus,
+} from '@/lib/format';
 import { RaveeMark } from './RaveeMark';
 import { Sparkline } from './Sparkline';
 import {
@@ -33,40 +39,69 @@ const FEATURED_CATEGORIES: Array<{ id: RwaCategory; label: string }> = [
   { id: 'commodities', label: 'Gold' },
 ];
 
-const COPILOT_SAMPLES = [
+type ModuleId = 'clock' | 'issuers' | 'baskets' | 'copilot';
+
+const WORKBENCH_MODULES: Array<{
+  id: ModuleId;
+  title: string;
+  summary: string;
+  href: string;
+  cta: string;
+}> = [
   {
-    id: 'spread',
-    label: 'SPY liquidity',
-    prompt: 'Which tokenized S&P 500 has the deepest Solana pool right now?',
-    answer:
-      'SPYX has the deepest DEX pool today, with SPYON close behind. Open any asset page to compare live prices and pool depth before you swap on Jupiter.',
+    id: 'clock',
+    title: 'Open 24/7',
+    summary: 'Trade stocks and gold when Wall Street is closed.',
+    href: '/markets',
+    cta: 'Open markets',
   },
   {
-    id: 'gold',
-    label: 'Weekend gold',
-    prompt: 'Can I trade tokenized gold on Solana on Sunday?',
-    answer:
-      'Yes. Gold tokens on Solana trade 24/7. Ravee shows live spot prices from CoinGecko alongside on-chain pool liquidity so you see any weekend gap before buying.',
+    id: 'issuers',
+    title: 'Compare issuers',
+    summary: 'Check prices and DEX pool depth side by side.',
+    href: '/markets',
+    cta: 'Compare spreads',
   },
   {
-    id: 'yield',
-    label: 'Treasury borrow',
-    prompt: 'Which treasuries work as Kamino collateral?',
-    answer:
-      'Open Leverage to see live supply APY, borrow rates, and loan-to-value limits for tokenized treasuries on Kamino.',
+    id: 'baskets',
+    title: 'Baskets and leverage',
+    summary: 'Build weighted indices, set recurring buys, or borrow on Kamino.',
+    href: '/baskets',
+    cta: 'Explore baskets',
   },
+  {
+    id: 'copilot',
+    title: 'Ravee Copilot',
+    summary: 'Press ⌘J to ask about spreads, liquidity, and news.',
+    href: '/markets',
+    cta: 'Try in app',
+  },
+];
+
+const BASKET_BARS = [
+  { ticker: 'NVDA', weight: 35, color: '#FF7A00' },
+  { ticker: 'SPY', weight: 30, color: '#F5F2EB' },
+  { ticker: 'XAU', weight: 20, color: '#00DC82' },
+  { ticker: 'USDY', weight: 15, color: '#7C8391' },
 ];
 
 export function LandingView() {
   const [scrolled, setScrolled] = useState(false);
   const [activeChannel, setActiveChannel] = useState<RwaCategory>('stocks');
-  const [activeSampleId, setActiveSampleId] = useState<string>(COPILOT_SAMPLES[0].id);
+  const [activeModule, setActiveModule] = useState<ModuleId>('clock');
+  const [clock, setClock] = useState<MarketClockStatus | null>(null);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24);
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    setClock(getMarketClockStatus());
+    const id = setInterval(() => setClock(getMarketClockStatus()), 30_000);
+    return () => clearInterval(id);
   }, []);
 
   const { data: assets = [], isLoading: assetsLoading } = useQuery<RwaAsset[]>({
@@ -81,7 +116,6 @@ export function LandingView() {
     staleTime: 60_000,
   });
 
-  // Live oscilloscope signal for the selected channel
   const { channelSignal, leadAsset } = useMemo<{
     channelSignal: OscilloscopeChannelSignal;
     leadAsset: RwaAsset | null;
@@ -107,7 +141,6 @@ export function LandingView() {
     };
   }, [assets, activeChannel, overview]);
 
-  // One top live asset per category for the 2x2 live market chart grid
   const featuredCards = useMemo(() => {
     return FEATURED_CATEGORIES.map((cat) => {
       const inCat = assets.filter((a) => a.category === cat.id);
@@ -125,7 +158,6 @@ export function LandingView() {
     });
   }, [assets]);
 
-  // Real multi-issuer group for the spread comparator
   const multiIssuerGroup = useMemo(() => {
     const groups = new Map<string, RwaAsset[]>();
     for (const a of assets) {
@@ -151,11 +183,10 @@ export function LandingView() {
     return best;
   }, [assets]);
 
-  const activeSample =
-    COPILOT_SAMPLES.find((s) => s.id === activeSampleId) ?? COPILOT_SAMPLES[0];
-
   const leadDisplay = leadAsset ? getCleanAssetDisplay(leadAsset) : null;
   const leadUp = (leadAsset?.price_change_24h ?? 0) >= 0;
+  const currentMod =
+    WORKBENCH_MODULES.find((m) => m.id === activeModule) ?? WORKBENCH_MODULES[0];
 
   return (
     <div className="min-h-screen bg-[#060607] text-[#F5F5F7] selection:bg-[#FF7A00] selection:text-[#060607]">
@@ -300,140 +331,235 @@ export function LandingView() {
         </div>
       </section>
 
-      {/* Section 1: 2x2 Minimal Vector Schematic Grid (Juice-Inspired TE Hardware Craft) */}
+      {/* Section 1: Interactive Hardware Instrument Workbench (Live Data, Zero Clip-Art) */}
       <section className="border-b border-white/[0.11] bg-[#060607]">
         <div className="max-w-[1200px] mx-auto px-5 sm:px-8 py-20 sm:py-24">
-          <div className="grid grid-cols-1 md:grid-cols-2 border border-white/[0.11] bg-[#0B0C0E]">
-            {/* Cell 1: Open 24/7 */}
-            <article className="p-8 sm:p-10 border-b border-white/[0.11] md:border-r flex flex-col justify-between">
-              <div className="h-[112px] mb-8 flex items-center">
-                <svg
-                  viewBox="0 0 220 112"
-                  className="h-[112px] w-auto max-w-full"
-                  fill="none"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M8 80 H48 Q56 80 56 72 V40 Q56 32 64 32 H108 Q116 32 116 40 V72 Q116 80 124 80 H164 Q172 80 172 72 V50 Q172 42 180 42 H212"
-                    stroke="#FF7A00"
-                    strokeWidth="1.75"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </div>
-              <div>
-                <h2 className="font-pixel text-[28px] sm:text-[32px] font-bold leading-[1.08] tracking-[-0.02em] text-[#F5F5F7]">
-                  Open 24/7
-                </h2>
-                <p className="mt-3 text-[16px] leading-[1.5] text-[#A1A7B3]">
-                  Trade stocks and gold when Wall Street is closed.
-                </p>
-              </div>
-            </article>
+          <div className="grid grid-cols-1 lg:grid-cols-12 border border-white/[0.11] bg-[#0B0C0E] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.11]">
+            {/* Left Selector Rail */}
+            <div
+              role="tablist"
+              aria-label="Ravee capabilities"
+              className="lg:col-span-5 divide-y divide-white/[0.11] flex flex-col"
+            >
+              {WORKBENCH_MODULES.map((mod) => {
+                const selected = activeModule === mod.id;
+                return (
+                  <button
+                    key={mod.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => setActiveModule(mod.id)}
+                    className={`relative text-left px-6 sm:px-7 py-6 transition-[background-color,color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
+                      selected
+                        ? 'bg-[#111317] text-[#F5F5F7]'
+                        : 'bg-[#0B0C0E] text-[#A1A7B3] hover:bg-[#0E1014] hover:text-[#F5F5F7]'
+                    }`}
+                  >
+                    {selected && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-y-0 left-0 w-[3px] bg-[#FF7A00]"
+                      />
+                    )}
+                    <div className="font-pixel text-[20px] sm:text-[22px] font-bold leading-tight tracking-[-0.02em]">
+                      {mod.title}
+                    </div>
+                    <p
+                      className={`mt-1.5 text-[14px] leading-[1.45] ${
+                        selected ? 'text-[#A1A7B3]' : 'text-[#7C8391]'
+                      }`}
+                    >
+                      {mod.summary}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
 
-            {/* Cell 2: Compare issuers */}
-            <article className="p-8 sm:p-10 border-b border-white/[0.11] flex flex-col justify-between">
-              <div className="h-[112px] mb-8 flex items-center">
-                <svg
-                  viewBox="0 0 220 112"
-                  className="h-[112px] w-auto max-w-full"
-                  fill="none"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M12 20 C76 20, 128 56, 198 56"
-                    stroke="#FF7A00"
-                    strokeWidth="1.5"
-                  />
-                  <path
-                    d="M12 38 C76 38, 128 56, 198 56"
-                    stroke="#FF7A00"
-                    strokeWidth="1.5"
-                  />
-                  <path d="M12 56 H198" stroke="#FF7A00" strokeWidth="1.5" />
-                  <path
-                    d="M12 74 C76 74, 128 56, 198 56"
-                    stroke="#FF7A00"
-                    strokeWidth="1.5"
-                  />
-                  <path
-                    d="M12 92 C76 92, 128 56, 198 56"
-                    stroke="#FF7A00"
-                    strokeWidth="1.5"
-                  />
-                  <circle cx="198" cy="56" r="4" fill="#FF7A00" />
-                </svg>
-              </div>
-              <div>
-                <h2 className="font-pixel text-[28px] sm:text-[32px] font-bold leading-[1.08] tracking-[-0.02em] text-[#F5F5F7]">
-                  Compare issuers
-                </h2>
-                <p className="mt-3 text-[16px] leading-[1.5] text-[#A1A7B3]">
-                  Check prices and pool depth across issuers before you swap.
-                </p>
-              </div>
-            </article>
+            {/* Right Recessed Hardware Viewport */}
+            <div className="lg:col-span-7 bg-[#08090B] p-6 sm:p-10 flex flex-col justify-between gap-8 min-h-[340px]">
+              {activeModule === 'clock' && (
+                <div className="space-y-8 my-auto">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="border border-white/[0.11] bg-[#0B0C0E] p-5">
+                      <div className="flex items-center gap-2 text-[14px] text-[#A1A7B3]">
+                        <span
+                          className={`w-2 h-2 rounded-full ${
+                            clock?.nyseOpen ? 'bg-[#00DC82]' : 'bg-[#7C8391]'
+                          }`}
+                        />
+                        <span>New York (NYSE)</span>
+                      </div>
+                      <div className="mt-3 font-pixel text-[28px] font-bold text-[#F5F5F7] tabular-nums">
+                        {clock?.nyseOpen ? 'Open' : 'Closed'}
+                      </div>
+                      <div className="mt-1 text-[14px] text-[#7C8391] tabular-nums">
+                        {clock?.nyseOpen ? 'Regular trading session' : 'After hours · Mon to Fri, 9:30 to 16:00 ET'}
+                      </div>
+                    </div>
 
-            {/* Cell 3: Baskets & leverage */}
-            <article className="p-8 sm:p-10 border-b md:border-b-0 md:border-r border-white/[0.11] flex flex-col justify-between">
-              <div className="h-[112px] mb-8 flex items-center">
-                <svg
-                  viewBox="0 0 220 112"
-                  className="h-[112px] w-auto max-w-full"
-                  fill="none"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M8 88 H84 L110 18 L136 88 H212"
-                    stroke="#FF7A00"
-                    strokeWidth="1.75"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </div>
-              <div>
-                <h2 className="font-pixel text-[28px] sm:text-[32px] font-bold leading-[1.08] tracking-[-0.02em] text-[#F5F5F7]">
-                  Baskets and leverage
-                </h2>
-                <p className="mt-3 text-[16px] leading-[1.5] text-[#A1A7B3]">
-                  Build weighted indices, set recurring buys, or borrow on Kamino.
-                </p>
-              </div>
-            </article>
+                    <div className="border border-[#FF7A00]/45 bg-[#0B0C0E] p-5">
+                      <div className="flex items-center gap-2 text-[14px] text-[#F5F5F7]">
+                        <span className="w-2 h-2 rounded-full bg-[#00DC82] te-led-pulse" />
+                        <span>Solana Mainnet</span>
+                      </div>
+                      <div className="mt-3 font-pixel text-[28px] font-bold text-[#FF7A00] tabular-nums">
+                        Open 24/7
+                      </div>
+                      <div className="mt-1 text-[14px] text-[#A1A7B3] tabular-nums">
+                        {overview
+                          ? `${overview.total_assets} markets · ${formatCompactUsd(
+                              overview.total_market_cap
+                            )}`
+                          : 'Continuous settlement'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
 
-            {/* Cell 4: Ask Ravee */}
-            <article className="p-8 sm:p-10 flex flex-col justify-between">
-              <div className="h-[112px] mb-8 flex items-center">
-                <svg
-                  viewBox="0 0 220 112"
-                  className="h-[112px] w-auto max-w-full"
-                  fill="none"
-                  aria-hidden="true"
+              {activeModule === 'issuers' && (
+                <div className="my-auto">
+                  {multiIssuerGroup ? (
+                    <div>
+                      <div className="flex items-center justify-between text-[14px] text-[#7C8391] pb-3 border-b border-white/[0.11]">
+                        <span>Underlying: {multiIssuerGroup.ticker}</span>
+                        <span>Price and DEX pool</span>
+                      </div>
+                      <div className="divide-y divide-white/[0.08]">
+                        {multiIssuerGroup.peers.map((peer, idx) => {
+                          const clean = getCleanAssetDisplay(peer);
+                          const maxLiq = Math.max(
+                            ...multiIssuerGroup.peers.map((p) => p.dex_liquidity_usd ?? 1),
+                            1
+                          );
+                          const pct = Math.max(
+                            8,
+                            Math.round(((peer.dex_liquidity_usd ?? 0) / maxLiq) * 100)
+                          );
+                          return (
+                            <Link
+                              key={peer.coingecko_id}
+                              href={`/asset/${encodeURIComponent(getAssetRouteSlug(peer))}`}
+                              className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#111317] px-2 -mx-2 transition-colors duration-150"
+                            >
+                              <div className="flex items-center gap-3 min-w-[140px]">
+                                <span
+                                  className={`w-2 h-2 shrink-0 ${
+                                    idx === 0 ? 'bg-[#FF7A00]' : 'bg-white/30'
+                                  }`}
+                                />
+                                <span className="font-semibold whitespace-nowrap text-[16px] text-[#F5F5F7]">
+                                  {clean.displaySymbol}
+                                </span>
+                                <span className="text-[14px] text-[#A1A7B3] truncate">
+                                  {clean.providerShort}
+                                </span>
+                              </div>
+                              <div className="flex-1 max-w-[180px] h-1.5 bg-white/[0.08] overflow-hidden">
+                                <div
+                                  className={`h-full ${
+                                    idx === 0 ? 'bg-[#FF7A00]' : 'bg-[#F5F2EB]/60'
+                                  }`}
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                              <div className="flex items-center gap-4 text-[14px] tabular-nums justify-end">
+                                <span className="font-semibold text-[#F5F5F7]">
+                                  {formatPrice(peer.price_usd)}
+                                </span>
+                                <span className="text-[#A1A7B3] w-[72px] text-right">
+                                  {formatCompactUsd(peer.dex_liquidity_usd)}
+                                </span>
+                              </div>
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-[16px] text-[#A1A7B3]">
+                      Open any asset in Ravee to compare sibling Solana issuers side by side.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {activeModule === 'baskets' && (
+                <div className="space-y-6 my-auto">
+                  <div className="flex items-center justify-between text-[14px] text-[#A1A7B3]">
+                    <span>Sample RWA allocation</span>
+                    <span className="tabular-nums">4 assets · 100%</span>
+                  </div>
+
+                  {/* Tactile segmented weight bar */}
+                  <div className="flex h-3 w-full gap-1">
+                    {BASKET_BARS.map((item) => (
+                      <div
+                        key={item.ticker}
+                        style={{ width: `${item.weight}%`, backgroundColor: item.color }}
+                      />
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+                    {BASKET_BARS.map((item) => (
+                      <div
+                        key={item.ticker}
+                        className="border border-white/[0.11] bg-[#0B0C0E] px-3.5 py-3 tabular-nums"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="w-2 h-2 shrink-0"
+                            style={{ backgroundColor: item.color }}
+                          />
+                          <span className="text-[14px] font-semibold text-[#F5F5F7]">
+                            {item.ticker}
+                          </span>
+                        </div>
+                        <div className="mt-1.5 text-[16px] font-bold text-[#A1A7B3]">
+                          {item.weight}%
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {activeModule === 'copilot' && (
+                <div className="space-y-5 my-auto">
+                  <div className="flex items-center gap-2 text-[14px] text-[#7C8391]">
+                    <span>Shortcut</span>
+                    <kbd className="te-keycap">⌘</kbd>
+                    <kbd className="te-keycap">J</kbd>
+                  </div>
+
+                  <div className="te-dashed-slot px-4 py-3 text-[16px] text-[#F5F5F7]">
+                    Which tokenized S&amp;P 500 has the deepest Solana pool right now?
+                  </div>
+
+                  <div className="flex items-start gap-3.5">
+                    <RaveeMark size={22} className="mt-1" />
+                    <p className="text-[16px] leading-[1.55] text-[#A1A7B3]">
+                      SPYX leads Solana DEX pool depth today, with SPYON close behind. Compare live
+                      quotes and liquidity on any asset page before routing through Jupiter.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              <div className="pt-5 border-t border-white/[0.11] flex items-center justify-between gap-4">
+                <span className="text-[14px] text-[#7C8391]">{currentMod.title}</span>
+                <Link
+                  href={currentMod.href}
+                  className="text-[#FF7A00] hover:text-[#FF8F24] text-[14px] font-semibold inline-flex items-center gap-1.5 transition-colors duration-150"
                 >
-                  <circle cx="110" cy="56" r="46" stroke="#FF7A00" strokeWidth="1.5" />
-                  <circle
-                    cx="110"
-                    cy="56"
-                    r="30"
-                    stroke="#FF7A00"
-                    strokeWidth="1.5"
-                    strokeDasharray="3 5"
-                  />
-                  <circle cx="110" cy="56" r="14" stroke="#FF7A00" strokeWidth="1.5" />
-                  <line x1="20" y1="56" x2="200" y2="56" stroke="#FF7A00" strokeWidth="1.25" />
-                </svg>
+                  <span>{currentMod.cta}</span>
+                  <ArrowUpRight className="w-4 h-4" />
+                </Link>
               </div>
-              <div>
-                <h2 className="font-pixel text-[28px] sm:text-[32px] font-bold leading-[1.08] tracking-[-0.02em] text-[#F5F5F7]">
-                  Instant answers
-                </h2>
-                <p className="mt-3 text-[16px] leading-[1.5] text-[#A1A7B3]">
-                  Press ⌘J to check spreads, pool depth, or recent news.
-                </p>
-              </div>
-            </article>
+            </div>
           </div>
         </div>
       </section>
@@ -450,9 +576,7 @@ export function LandingView() {
               className="text-[#FF7A00] hover:text-[#FF8F24] text-[14px] font-semibold inline-flex items-center gap-1.5 transition-colors duration-150 tabular-nums"
             >
               <span>
-                {overview
-                  ? `View all ${overview.total_assets} markets`
-                  : 'View all markets'}
+                {overview ? `View all ${overview.total_assets} markets` : 'View all markets'}
               </span>
               <ArrowUpRight className="w-4 h-4" />
             </Link>
@@ -492,9 +616,7 @@ export function LandingView() {
                         <span className="text-[18px] font-bold text-[#F5F5F7] group-hover:text-[#FF7A00] transition-colors duration-150 whitespace-nowrap">
                           {clean.displaySymbol}
                         </span>
-                        <span className="text-[14px] text-[#7C8391] truncate">
-                          {label}
-                        </span>
+                        <span className="text-[14px] text-[#7C8391] truncate">{label}</span>
                       </div>
                       <div className="mt-1 text-[14px] text-[#A1A7B3] truncate">
                         {clean.displayName}
@@ -541,173 +663,7 @@ export function LandingView() {
         </div>
       </section>
 
-      {/* Section 3: Multi-Issuer Comparator & Copilot (Clean 2-Column Hardware Panels) */}
-      <section className="border-b border-white/[0.11] bg-[#0B0C0E]">
-        <div className="max-w-[1200px] mx-auto px-5 sm:px-8 py-20 sm:py-24 space-y-8">
-          {/* Multi-Issuer Spread Panel */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 border border-white/[0.11] bg-[#060607] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.11]">
-            <div className="lg:col-span-5 p-8 flex flex-col justify-between gap-6">
-              <div>
-                <h2 className="font-pixel text-[28px] sm:text-[32px] font-bold leading-[1.08] tracking-[-0.02em] text-[#F5F5F7]">
-                  Pick the best issuer
-                </h2>
-                <p className="mt-3 text-[16px] leading-[1.5] text-[#A1A7B3]">
-                  Different issuers mint the same stock or gold token on Solana. Compare prices and
-                  pool depth side by side before you swap.
-                </p>
-              </div>
-              <Link
-                href="/markets"
-                className="text-[#FF7A00] hover:text-[#FF8F24] text-[14px] font-semibold inline-flex items-center gap-1.5 self-start transition-colors duration-150"
-              >
-                <span>Compare markets</span>
-                <ArrowUpRight className="w-4 h-4" />
-              </Link>
-            </div>
-
-            <div className="lg:col-span-7 p-8 flex flex-col justify-center">
-              {multiIssuerGroup ? (
-                <div>
-                  <div className="flex items-center justify-between text-[14px] text-[#7C8391] pb-3 border-b border-white/[0.11]">
-                    <span>Underlying: {multiIssuerGroup.ticker}</span>
-                    <span>Price and DEX pool</span>
-                  </div>
-                  <div className="divide-y divide-white/[0.08]">
-                    {multiIssuerGroup.peers.map((peer, idx) => {
-                      const clean = getCleanAssetDisplay(peer);
-                      const maxLiq = Math.max(
-                        ...multiIssuerGroup.peers.map((p) => p.dex_liquidity_usd ?? 1),
-                        1
-                      );
-                      const pct = Math.max(
-                        8,
-                        Math.round(((peer.dex_liquidity_usd ?? 0) / maxLiq) * 100)
-                      );
-                      return (
-                        <Link
-                          key={peer.coingecko_id}
-                          href={`/asset/${encodeURIComponent(getAssetRouteSlug(peer))}`}
-                          className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#111317] px-2 -mx-2 transition-colors duration-150"
-                        >
-                          <div className="flex items-center gap-3 min-w-[150px]">
-                            <span
-                              className={`w-2 h-2 shrink-0 ${
-                                idx === 0 ? 'bg-[#FF7A00]' : 'bg-white/30'
-                              }`}
-                            />
-                            <span className="font-semibold whitespace-nowrap text-[16px] text-[#F5F5F7]">
-                              {clean.displaySymbol}
-                            </span>
-                            <span className="text-[14px] text-[#A1A7B3] truncate">
-                              {clean.providerShort}
-                            </span>
-                          </div>
-                          <div className="flex-1 max-w-[180px] h-1.5 bg-white/[0.08] overflow-hidden">
-                            <div
-                              className={`h-full ${
-                                idx === 0 ? 'bg-[#FF7A00]' : 'bg-[#F5F2EB]/60'
-                              }`}
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                          <div className="flex items-center gap-4 text-[14px] tabular-nums justify-end">
-                            <span className="font-semibold text-[#F5F5F7]">
-                              {formatPrice(peer.price_usd)}
-                            </span>
-                            <span className="text-[#A1A7B3] w-[72px] text-right">
-                              {formatCompactUsd(peer.dex_liquidity_usd)}
-                            </span>
-                          </div>
-                        </Link>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : (
-                <p className="text-[16px] text-[#A1A7B3]">
-                  Open any asset in Ravee to see every Solana issuer side by side.
-                </p>
-              )}
-            </div>
-          </div>
-
-          {/* Copilot Interactive Panel */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 border border-white/[0.11] bg-[#060607] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.11]">
-            <div className="lg:col-span-5 p-8 flex flex-col justify-between gap-6">
-              <div>
-                <h2 className="font-pixel text-[28px] sm:text-[32px] font-bold leading-[1.08] tracking-[-0.02em] text-[#F5F5F7]">
-                  Ravee Copilot
-                </h2>
-                <p className="mt-3 text-[16px] leading-[1.5] text-[#A1A7B3]">
-                  Try a sample question here, or open it with ⌘J in the app.
-                </p>
-              </div>
-              <div className="flex items-center gap-6 text-[14px]">
-                <Link
-                  href="/baskets"
-                  className="text-[#A1A7B3] hover:text-[#F5F5F7] transition-colors duration-150"
-                >
-                  Baskets
-                </Link>
-                <Link
-                  href="/leverage"
-                  className="text-[#A1A7B3] hover:text-[#F5F5F7] transition-colors duration-150"
-                >
-                  Leverage
-                </Link>
-                <Link
-                  href="/news"
-                  className="text-[#A1A7B3] hover:text-[#F5F5F7] transition-colors duration-150"
-                >
-                  News
-                </Link>
-              </div>
-            </div>
-
-            <div className="lg:col-span-7 flex flex-col">
-              <div
-                role="tablist"
-                aria-label="Sample Ravee questions"
-                className="flex items-center border-b border-white/[0.11] divide-x divide-white/[0.11] overflow-x-auto"
-              >
-                {COPILOT_SAMPLES.map((sample) => {
-                  const selected = sample.id === activeSample.id;
-                  return (
-                    <button
-                      key={sample.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={selected}
-                      onClick={() => setActiveSampleId(sample.id)}
-                      className={`px-4 py-3 text-[14px] font-semibold whitespace-nowrap transition-[background-color,color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
-                        selected
-                          ? 'bg-[#111317] text-[#FF7A00]'
-                          : 'bg-[#08090B] text-[#A1A7B3] hover:text-[#F5F5F7]'
-                      }`}
-                    >
-                      {sample.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="p-6 sm:p-8 space-y-5">
-                <div className="te-dashed-slot px-4 py-3 text-[16px] text-[#F5F5F7]">
-                  {activeSample.prompt}
-                </div>
-                <div className="flex items-start gap-3.5">
-                  <RaveeMark size={22} className="mt-1" />
-                  <p className="text-[16px] leading-[1.55] text-[#A1A7B3]">
-                    {activeSample.answer}
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Closing CTA (Juice-Inspired Stark Typographic Closer) */}
+      {/* Closing CTA */}
       <section className="border-b border-white/[0.11] bg-[#060607]">
         <div className="max-w-[640px] mx-auto px-5 sm:px-8 py-24 sm:py-32 text-center">
           <h2 className="font-pixel text-[clamp(2.25rem,5vw,3.5rem)] font-bold leading-[1.02] tracking-[-0.03em] text-[#F5F5F7]">
