@@ -3,12 +3,13 @@
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useConnection, useWallet } from '@solana/wallet-adapter-react';
-import { PublicKey } from '@solana/web3.js';
+import { PublicKey, VersionedTransaction } from '@solana/web3.js';
 import {
   getAssetRouteSlug,
   getCleanAssetDisplay,
+  type DcaOrder,
   type RwaAsset,
   type RwaCategory,
 } from '@ravee/shared';
@@ -20,8 +21,15 @@ import {
   ArrowUpRight,
   Terminal,
   Eye,
+  Clock,
+  Loader2,
 } from 'lucide-react';
-import { fetchAssets } from '@/lib/api';
+import {
+  cancelDcaOrder,
+  executeDcaOrder,
+  fetchAssets,
+  fetchDcaOrders,
+} from '@/lib/api';
 import {
   CATEGORY_META,
   formatNumber,
@@ -78,10 +86,36 @@ async function fetchSolanaSplBalances(
   return balances;
 }
 
+function formatDcaInterval(seconds: number): string {
+  if (seconds < 3600) return `${Math.max(1, Math.round(seconds / 60))}m`;
+  if (seconds < 86400) return `${Math.round(seconds / 3600)}h`;
+  if (seconds < 604800) return `${Math.round(seconds / 86400)}d`;
+  if (seconds < 2_592_000) return `${Math.round(seconds / 604800)}w`;
+  return `${Math.round(seconds / 2_592_000)}mo`;
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const binary = window.atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return window.btoa(binary);
+}
+
 export function PortfolioView() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { connection } = useConnection();
-  const { publicKey, connected } = useWallet();
+  const { publicKey, connected, signTransaction } = useWallet();
   const { openWalletModal, openCopilot, openCommandPalette } = useUI();
   const { ids: watchlistIds } = useWatchlist();
 
@@ -92,6 +126,8 @@ export function PortfolioView() {
   const [categoryFilter, setCategoryFilter] = useState<RwaCategory | 'all'>('all');
   const [sortBy, setSortBy] = useState<'value' | 'change'>('value');
   const [portfolioScrub, setPortfolioScrub] = useState<ScrubPoint | null>(null);
+  const [cancellingOrderKey, setCancellingOrderKey] = useState<string | null>(null);
+  const [dcaCancelError, setDcaCancelError] = useState<string | null>(null);
 
   const activeAddress = sampleMode
     ? null
@@ -114,6 +150,49 @@ export function PortfolioView() {
     staleTime: 30_000,
     retry: 1,
   });
+
+  const { data: activeDcaOrders = [], isLoading: dcaLoading } = useQuery<DcaOrder[]>({
+    queryKey: ['ravee-dca-orders', activeAddress],
+    queryFn: () => fetchDcaOrders(activeAddress!, 'active'),
+    enabled: Boolean(activeAddress),
+    staleTime: 30_000,
+  });
+
+  const canCancelDca =
+    Boolean(connected && publicKey && signTransaction) &&
+    activeAddress === publicKey?.toBase58();
+
+  const handleCancelDca = async (orderKey: string) => {
+    if (!connected || !publicKey || !signTransaction) {
+      openWalletModal();
+      return;
+    }
+    setCancellingOrderKey(orderKey);
+    setDcaCancelError(null);
+    try {
+      const res = await cancelDcaOrder({
+        user: publicKey.toBase58(),
+        order: orderKey,
+      });
+      if (!res.transaction || !res.requestId) {
+        throw new Error(res.error ?? 'Unable to build cancel transaction.');
+      }
+      const tx = VersionedTransaction.deserialize(base64ToBytes(res.transaction));
+      const signed = await signTransaction(tx);
+      const exec = await executeDcaOrder({
+        signedTransaction: bytesToBase64(signed.serialize()),
+        requestId: res.requestId,
+      });
+      if (exec.status !== 'Success') {
+        throw new Error(exec.error ?? 'Cancel transaction failed.');
+      }
+      void queryClient.invalidateQueries({ queryKey: ['ravee-dca-orders', activeAddress] });
+    } catch (err) {
+      setDcaCancelError(err instanceof Error ? err.message : 'Failed to cancel DCA order.');
+    } finally {
+      setCancellingOrderKey(null);
+    }
+  };
 
   const holdings = useMemo<HoldingRow[]>(() => {
     if (sampleMode && allAssets.length > 0) {
@@ -917,6 +996,108 @@ export function PortfolioView() {
               </>
             )}
           </section>
+
+          {/* Active DCA Plans (Jupiter Recurring) */}
+          {activeAddress && (dcaLoading || activeDcaOrders.length > 0) && (
+            <section>
+              <div className="px-5 sm:px-8 py-4 te-panel-header flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-[#00DC82]" />
+                  <h2 className="font-pixel text-[14px] font-bold text-[#F5F5F7]">
+                    Active DCA plans
+                  </h2>
+                  <span className="text-[12px] text-[#7C8391] tabular-nums">
+                    ({activeDcaOrders.length})
+                  </span>
+                </div>
+                <Link
+                  href="/baskets"
+                  className="text-[12.5px] font-semibold text-[#FF4F00] hover:underline"
+                >
+                  + New DCA
+                </Link>
+              </div>
+
+              {dcaCancelError && (
+                <div className="px-5 sm:px-8 py-2.5 bg-[#FF453A]/10 border-b border-[#FF453A]/35 text-[12.5px] text-[#FF453A]">
+                  {dcaCancelError}
+                </div>
+              )}
+
+              {dcaLoading ? (
+                <div className="p-5 sm:px-8 space-y-2.5">
+                  <div className="h-14 ravee-skeleton" />
+                </div>
+              ) : (
+                <div className="divide-y divide-white/[0.08] border-b border-white/[0.11]">
+                  {activeDcaOrders.map((ord) => {
+                    const pct =
+                      ord.totalOrders > 0
+                        ? Math.min(100, Math.round((ord.completedOrders / ord.totalOrders) * 100))
+                        : 0;
+                    const cancelling = cancellingOrderKey === ord.orderKey;
+                    return (
+                      <div
+                        key={ord.orderKey}
+                        className="px-5 sm:px-8 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[#060607] hover:bg-[#0B0C0E] transition-colors"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <AssetAvatar
+                            src={ord.asset?.image_url ?? null}
+                            symbol={ord.asset?.symbol ?? 'RWA'}
+                            name={ord.asset?.name ?? shortAddress(ord.outputMint, 4)}
+                            size={34}
+                          />
+                          <div className="min-w-0">
+                            <div className="text-[14.5px] font-semibold text-[#F5F5F7] truncate">
+                              {ord.asset ? ord.asset.name : shortAddress(ord.outputMint, 5)}
+                            </div>
+                            <div className="text-[12px] text-[#7C8391] tabular-nums">
+                              ${ord.inAmountPerCycleUi.toFixed(2)} USDC every{' '}
+                              {formatDcaInterval(ord.cycleFrequencySeconds)} ·{' '}
+                              {ord.completedOrders}/{ord.totalOrders} filled
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-4 sm:gap-6 shrink-0">
+                          <div className="w-28 hidden sm:block">
+                            <div className="h-1.5 w-full bg-white/[0.1] overflow-hidden">
+                              <div
+                                className="h-full bg-[#00DC82]"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <div className="mt-1 text-[11px] text-[#7C8391] tabular-nums text-right">
+                              ${ord.inLeftUi.toFixed(2)} left
+                            </div>
+                          </div>
+
+                          {canCancelDca && (
+                            <button
+                              type="button"
+                              disabled={cancelling}
+                              onClick={() => void handleCancelDca(ord.orderKey)}
+                              className="te-btn-outline px-3 py-1.5 text-[12px] font-semibold text-[#FF453A] border-[#FF453A]/35 hover:border-[#FF453A] cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+                            >
+                              {cancelling ? (
+                                <>
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                  <span>Cancelling...</span>
+                                </>
+                              ) : (
+                                <span>Cancel</span>
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
 
           {/* Saved Watchlist Grid below Holdings */}
           {watchedAssets.length > 0 && (

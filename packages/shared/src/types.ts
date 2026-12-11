@@ -130,6 +130,128 @@ export interface SwapExecuteResponse {
   error?: string;
 }
 
+export type DcaFrequency = 'hourly' | 'daily' | 'weekly' | 'monthly';
+
+export interface DcaCreateOrderRequest {
+  user: string;
+  assetMint: string;
+  totalUsdcUi: number;
+  numberOfOrders: number;
+  intervalSeconds: number;
+  minPrice?: number | null;
+  maxPrice?: number | null;
+}
+
+export interface DcaCreateOrderResponse {
+  requestId: string | null;
+  transaction: string | null;
+  inAmount: string;
+  inAmountUi: number;
+  perOrderUsdcUi: number;
+  numberOfOrders: number;
+  intervalSeconds: number;
+  error?: string;
+}
+
+export interface DcaExecuteRequest {
+  signedTransaction: string;
+  requestId: string;
+}
+
+export interface DcaExecuteResponse {
+  status: 'Success' | 'Failed';
+  signature: string | null;
+  error?: string;
+}
+
+export interface DcaCancelRequest {
+  user: string;
+  order: string;
+}
+
+export interface DcaCancelResponse {
+  requestId: string | null;
+  transaction: string | null;
+  error?: string;
+}
+
+export interface DcaOrder {
+  orderKey: string;
+  userPubkey: string;
+  inputMint: string;
+  outputMint: string;
+  inDepositedUi: number;
+  inUsedUi: number;
+  inLeftUi: number;
+  outReceivedUi: number;
+  inAmountPerCycleUi: number;
+  cycleFrequencySeconds: number;
+  totalOrders: number;
+  completedOrders: number;
+  status: 'active' | 'completed' | 'cancelled';
+  createdAt: string | null;
+  updatedAt: string | null;
+  asset: {
+    coingecko_id: string;
+    symbol: string;
+    name: string;
+    issuer: string;
+    image_url: string | null;
+    price_usd: number | null;
+  } | null;
+}
+
+export interface BasketLeg {
+  coingecko_id: string;
+  weight_pct: number;
+}
+
+export interface RwaBasket {
+  id: string;
+  slug: string;
+  name: string;
+  tagline: string;
+  description: string;
+  kind: 'curated' | 'custom';
+  wallet_address: string | null;
+  legs: BasketLeg[];
+  created_at: string;
+}
+
+export interface EnrichedBasketLeg {
+  coingecko_id: string;
+  weight_pct: number;
+  asset: RwaAsset;
+}
+
+export interface EnrichedBasket {
+  id: string;
+  slug: string;
+  name: string;
+  tagline: string;
+  description: string;
+  kind: 'curated' | 'custom';
+  wallet_address: string | null;
+  legs: EnrichedBasketLeg[];
+  change_24h: number | null;
+  change_7d: number | null;
+  avg_liquidity_usd: number;
+  min_liquidity_usd: number;
+  sparkline_7d: number[];
+  category_breakdown: Array<{
+    category: RwaCategory;
+    weight_pct: number;
+  }>;
+  created_at: string;
+}
+
+export interface CreateBasketRequest {
+  wallet_address: string;
+  name: string;
+  description?: string;
+  legs: BasketLeg[];
+}
+
 export interface CopilotResponse {
   reply: string;
   citations: CopilotCitation[];

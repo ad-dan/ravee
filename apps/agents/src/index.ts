@@ -17,6 +17,18 @@ import {
   getPredictionsCacheStats,
 } from './predictions.js';
 import { createJupiterSwapOrder, executeJupiterSwap } from './jupiter-swap.js';
+import {
+  cancelJupiterDcaOrder,
+  createJupiterDcaOrder,
+  executeJupiterDca,
+  fetchJupiterDcaOrders,
+} from './jupiter-dca.js';
+import {
+  createCustomBasket,
+  deleteCustomBasket,
+  getBasketById,
+  listBaskets,
+} from './baskets.js';
 import { fetchRelatedNews, getAssetNewsCacheStats } from './asset-news.js';
 import { computeAssetTechnicals, getTechnicalsCacheStats } from './technicals.js';
 import {
@@ -46,7 +58,7 @@ app.use(
   '*',
   cors({
     origin: env.CORS_ORIGIN === '*' ? '*' : env.CORS_ORIGIN.split(',').map((s) => s.trim()),
-    allowMethods: ['GET', 'POST', 'OPTIONS'],
+    allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
     allowHeaders: ['Content-Type', 'Authorization'],
   })
 );
@@ -316,6 +328,183 @@ app.post('/api/swap/execute', async (c) => {
     return c.json(result, 400);
   }
   return c.json(result);
+});
+
+const dcaCreateSchema = z.object({
+  user: z.string().min(32).max(64),
+  assetMint: z.string().min(32).max(64),
+  totalUsdcUi: z.number().finite().min(100).max(10_000_000),
+  numberOfOrders: z.number().int().min(2).max(365),
+  intervalSeconds: z.number().int().min(60).max(31_536_000),
+  minPrice: z.number().finite().positive().nullable().optional(),
+  maxPrice: z.number().finite().positive().nullable().optional(),
+});
+
+app.post('/api/dca/create', async (c) => {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400);
+  }
+
+  const parsed = dcaCreateSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      { error: parsed.error.issues[0]?.message ?? 'Invalid DCA parameters' },
+      400
+    );
+  }
+
+  const result = await createJupiterDcaOrder(parsed.data);
+  if (result.error) {
+    return c.json(result, 400);
+  }
+  return c.json(result);
+});
+
+const dcaExecuteSchema = z.object({
+  signedTransaction: z.string().min(16),
+  requestId: z.string().min(1),
+});
+
+app.post('/api/dca/execute', async (c) => {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400);
+  }
+
+  const parsed = dcaExecuteSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      { error: parsed.error.issues[0]?.message ?? 'Invalid DCA execute parameters' },
+      400
+    );
+  }
+
+  const result = await executeJupiterDca(parsed.data);
+  if (result.status === 'Failed') {
+    return c.json(result, 400);
+  }
+  return c.json(result);
+});
+
+const dcaCancelSchema = z.object({
+  user: z.string().min(32).max(64),
+  order: z.string().min(32).max(64),
+});
+
+app.post('/api/dca/cancel', async (c) => {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400);
+  }
+
+  const parsed = dcaCancelSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      { error: parsed.error.issues[0]?.message ?? 'Invalid DCA cancel parameters' },
+      400
+    );
+  }
+
+  const result = await cancelJupiterDcaOrder(parsed.data);
+  if (result.error) {
+    return c.json(result, 400);
+  }
+  return c.json(result);
+});
+
+app.get('/api/dca/orders', async (c) => {
+  const user = c.req.query('user')?.trim();
+  const statusParam = c.req.query('status')?.toLowerCase() === 'history' ? 'history' : 'active';
+  if (!user || user.length < 32 || user.length > 64) {
+    return c.json({ error: 'Valid Solana wallet address (user) is required' }, 400);
+  }
+
+  const orders = await fetchJupiterDcaOrders(user, statusParam);
+  return c.json({ orders, total: orders.length });
+});
+
+app.get('/api/baskets', async (c) => {
+  const wallet = c.req.query('wallet')?.trim();
+  try {
+    const baskets = await listBaskets(wallet && wallet.length >= 32 ? wallet : undefined);
+    c.header('Cache-Control', wallet ? 'no-store' : 'public, max-age=60, stale-while-revalidate=300');
+    return c.json({ baskets, total: baskets.length });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+  }
+});
+
+app.get('/api/baskets/:id', async (c) => {
+  const id = c.req.param('id').trim();
+  if (!id) {
+    return c.json({ error: 'Basket ID is required' }, 400);
+  }
+  try {
+    const basket = await getBasketById(id);
+    if (!basket) {
+      return c.json({ error: `Basket "${id}" not found` }, 404);
+    }
+    return c.json({ basket });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+  }
+});
+
+const createBasketSchema = z.object({
+  wallet_address: z.string().min(32).max(64),
+  name: z.string().trim().min(1).max(64),
+  description: z.string().trim().max(240).optional(),
+  legs: z
+    .array(
+      z.object({
+        coingecko_id: z.string().min(1),
+        weight_pct: z.number().finite().positive().max(100),
+      })
+    )
+    .min(2)
+    .max(10),
+});
+
+app.post('/api/baskets', async (c) => {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400);
+  }
+
+  const parsed = createBasketSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      { error: parsed.error.issues[0]?.message ?? 'Invalid basket parameters' },
+      400
+    );
+  }
+
+  try {
+    const basket = await createCustomBasket(parsed.data);
+    return c.json({ basket }, 201);
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+  }
+});
+
+app.delete('/api/baskets/:id', async (c) => {
+  const id = c.req.param('id').trim();
+  const wallet = c.req.query('wallet')?.trim();
+  if (!id || !wallet || wallet.length < 32 || wallet.length > 64) {
+    return c.json({ error: 'Basket ID and wallet address are required' }, 400);
+  }
+
+  const ok = await deleteCustomBasket(id, wallet);
+  return c.json({ deleted: ok });
 });
 
 app.get('/api/assets/:id/news', async (c) => {

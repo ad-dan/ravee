@@ -27,7 +27,9 @@ import {
   type SwapOrderResponse,
 } from '@ravee/shared';
 import {
+  createDcaOrder,
   createSwapOrder,
+  executeDcaOrder,
   executeSwapOrder,
   fetchAssetChart,
   fetchAssetDetail,
@@ -60,7 +62,18 @@ interface AssetDetailViewProps {
   id: string;
 }
 
-type TradeSide = 'buy' | 'sell';
+type TradeSide = 'buy' | 'sell' | 'dca';
+
+const DCA_FREQUENCIES = [
+  { id: 'hourly', label: 'Hourly', seconds: 3600, unit: 'hr' },
+  { id: 'daily', label: 'Daily', seconds: 86_400, unit: 'day' },
+  { id: 'weekly', label: 'Weekly', seconds: 604_800, unit: 'wk' },
+  { id: 'monthly', label: 'Monthly', seconds: 2_592_000, unit: 'mo' },
+] as const;
+
+const DCA_ORDER_COUNTS = [2, 4, 7, 12, 30];
+const DCA_PRESETS = ['100', '250', '500', '1000'];
+const MIN_DCA_USDC = 100;
 
 const RANGE_LABELS: Record<ChartRange, string> = {
   '1': 'today',
@@ -108,6 +121,8 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
 
   const [tradeSide, setTradeSide] = useState<TradeSide>('buy');
   const [amountInput, setAmountInput] = useState('250');
+  const [dcaFrequencyIdx, setDcaFrequencyIdx] = useState(2); // Weekly
+  const [dcaOrderCount, setDcaOrderCount] = useState(4);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [swapQuote, setSwapQuote] = useState<SwapOrderResponse | null>(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
@@ -380,6 +395,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
   const validInput = Number.isFinite(parsedInput) && parsedInput > 0 ? parsedInput : 0;
 
   const fetchSwapQuote = useCallback(async () => {
+    if (tradeSide === 'dca') return null;
     if (!asset?.solana_mint || validInput <= 0) return null;
     setQuoteLoading(true);
     setSwapError(null);
@@ -402,9 +418,9 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
   }, [asset?.solana_mint, validInput, tradeSide, connected, publicKey]);
 
   useEffect(() => {
-    if (!reviewOpen || swapTxSignature) return;
+    if (!reviewOpen || swapTxSignature || tradeSide === 'dca') return;
     void fetchSwapQuote();
-  }, [reviewOpen, connected, publicKey, fetchSwapQuote, swapTxSignature]);
+  }, [reviewOpen, connected, publicKey, fetchSwapQuote, swapTxSignature, tradeSide]);
 
   if (isLoading) {
     return (
@@ -441,7 +457,10 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
   const catMeta = CATEGORY_META[asset.category];
 
   const estShares =
-    tradeSide === 'buy' && validInput > 0 && asset.price_usd && asset.price_usd > 0
+    (tradeSide === 'buy' || tradeSide === 'dca') &&
+    validInput > 0 &&
+    asset.price_usd &&
+    asset.price_usd > 0
       ? validInput / asset.price_usd
       : tradeSide === 'sell'
         ? validInput
@@ -450,14 +469,20 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
   const estUsdc =
     tradeSide === 'sell' && validInput > 0 && asset.price_usd && asset.price_usd > 0
       ? validInput * asset.price_usd
-      : tradeSide === 'buy'
+      : tradeSide === 'buy' || tradeSide === 'dca'
         ? validInput
         : 0;
 
+  const activeDcaFreq = DCA_FREQUENCIES[dcaFrequencyIdx] ?? DCA_FREQUENCIES[2];
+  const dcaPerOrderUsdc = dcaOrderCount > 0 ? validInput / dcaOrderCount : 0;
+  const dcaBelowMin = tradeSide === 'dca' && validInput > 0 && validInput < MIN_DCA_USDC;
+
   const jupiterUrl =
-    tradeSide === 'buy'
-      ? `https://jup.ag/swap/USDC-${encodeURIComponent(asset.solana_mint)}`
-      : `https://jup.ag/swap/${encodeURIComponent(asset.solana_mint)}-USDC`;
+    tradeSide === 'dca'
+      ? `https://jup.ag/recurring/USDC-${encodeURIComponent(asset.solana_mint)}`
+      : tradeSide === 'buy'
+        ? `https://jup.ag/swap/USDC-${encodeURIComponent(asset.solana_mint)}`
+        : `https://jup.ag/swap/${encodeURIComponent(asset.solana_mint)}-USDC`;
 
   const solscanUrl = `https://solscan.io/token/${encodeURIComponent(asset.solana_mint)}`;
   const geckoTerminalUrl = asset.top_pool_address
@@ -490,14 +515,14 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
 
   const switchSide = (next: TradeSide) => {
     setTradeSide(next);
-    setAmountInput(next === 'buy' ? '250' : '5');
+    setAmountInput(next === 'sell' ? '5' : next === 'dca' ? '400' : '250');
     setSwapQuote(null);
     setSwapTxSignature(null);
     setSwapError(null);
   };
 
   const openOrderReview = () => {
-    if (validInput <= 0) return;
+    if (validInput <= 0 || dcaBelowMin) return;
     setMobileTradeOpen(false);
     setSwapTxSignature(null);
     setSwapError(null);
@@ -515,6 +540,40 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
     setSwapExecuting(true);
     setSwapError(null);
     try {
+      if (tradeSide === 'dca') {
+        const dcaOrder = await createDcaOrder({
+          user: publicKey.toBase58(),
+          assetMint: asset.solana_mint,
+          totalUsdcUi: validInput,
+          numberOfOrders: dcaOrderCount,
+          intervalSeconds: activeDcaFreq.seconds,
+        });
+
+        if (!dcaOrder.transaction || !dcaOrder.requestId) {
+          setSwapError(
+            dcaOrder.error ?? 'Insufficient USDC balance or Jupiter Recurring unavailable.'
+          );
+          return;
+        }
+
+        const tx = VersionedTransaction.deserialize(base64ToBytes(dcaOrder.transaction));
+        const signedTx = await signTransaction(tx);
+        const signedBase64 = bytesToBase64(signedTx.serialize());
+
+        const execRes = await executeDcaOrder({
+          signedTransaction: signedBase64,
+          requestId: dcaOrder.requestId,
+        });
+
+        if (!execRes.signature) {
+          setSwapError(execRes.error ?? 'DCA order failed to land on Solana.');
+          return;
+        }
+
+        setSwapTxSignature(execRes.signature);
+        return;
+      }
+
       const freshOrder = await createSwapOrder({
         side: tradeSide,
         assetMint: asset.solana_mint,
@@ -547,7 +606,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
 
       setSwapTxSignature(execRes.signature);
     } catch (err) {
-      setSwapError(err instanceof Error ? err.message : 'Swap cancelled or failed.');
+      setSwapError(err instanceof Error ? err.message : 'Transaction cancelled or failed.');
     } finally {
       setSwapExecuting(false);
     }
@@ -555,17 +614,17 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
 
   const renderTradeTicket = () => (
     <div>
-      {/* Segmented Buy / Sell Control */}
+      {/* Segmented Buy / Sell / DCA Control */}
       <div className="px-5 py-4 bg-[#0B0C0E] border-b border-white/[0.11] flex items-center justify-between gap-3">
         <div
           role="group"
-          aria-label="Order side"
+          aria-label="Order mode"
           className="inline-flex border border-white/[0.18] divide-x divide-white/[0.18]"
         >
           <button
             type="button"
             onClick={() => switchSide('buy')}
-            className={`px-4 py-1.5 text-[13px] font-bold cursor-pointer transition-colors ${
+            className={`px-3.5 py-1.5 text-[13px] font-bold cursor-pointer transition-colors ${
               tradeSide === 'buy'
                 ? 'bg-[#FF4F00] text-[#060607]'
                 : 'bg-[#08090B] text-[#A1A7B3] hover:text-[#F5F5F7]'
@@ -576,13 +635,24 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
           <button
             type="button"
             onClick={() => switchSide('sell')}
-            className={`px-4 py-1.5 text-[13px] font-bold cursor-pointer transition-colors ${
+            className={`px-3.5 py-1.5 text-[13px] font-bold cursor-pointer transition-colors ${
               tradeSide === 'sell'
                 ? 'bg-[#F5F2EB] text-[#060607]'
                 : 'bg-[#08090B] text-[#A1A7B3] hover:text-[#F5F5F7]'
             }`}
           >
             Sell
+          </button>
+          <button
+            type="button"
+            onClick={() => switchSide('dca')}
+            className={`px-3.5 py-1.5 text-[13px] font-bold cursor-pointer transition-colors ${
+              tradeSide === 'dca'
+                ? 'bg-[#00DC82] text-[#060607]'
+                : 'bg-[#08090B] text-[#A1A7B3] hover:text-[#F5F5F7]'
+            }`}
+          >
+            DCA
           </button>
         </div>
 
@@ -592,7 +662,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
       </div>
 
       <div className="p-5 sm:p-6">
-        {tradeSide === 'buy' && cheaperPeer && (
+        {(tradeSide === 'buy' || tradeSide === 'dca') && cheaperPeer && (
           <button
             type="button"
             onClick={() => handleSelectVariant(cheaperPeer.peer.coingecko_id)}
@@ -612,7 +682,11 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
         <div className="te-dashed-slot p-4 mb-3">
           <div className="flex items-center justify-between text-[12.5px] text-[#7C8391] mb-1.5">
             <label htmlFor="order-amount-input">
-              {tradeSide === 'buy' ? 'Pay amount (USDC)' : `Sell amount (${clean.displaySymbol})`}
+              {tradeSide === 'dca'
+                ? 'Total deposit (USDC)'
+                : tradeSide === 'buy'
+                  ? 'Pay amount (USDC)'
+                  : `Sell amount (${clean.displaySymbol})`}
             </label>
             <span className="tabular-nums text-[#A1A7B3]">
               {formatPrice(asset.price_usd)} / share
@@ -620,7 +694,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
           </div>
 
           <div className="flex items-center gap-1.5">
-            {tradeSide === 'buy' && (
+            {(tradeSide === 'buy' || tradeSide === 'dca') && (
               <span className="font-pixel text-[26px] text-[#7C8391]">$</span>
             )}
             <input
@@ -644,7 +718,12 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
 
           {/* Quick Preset Amounts */}
           <div className="mt-3 pt-2.5 border-t border-white/[0.08] flex items-center gap-1.5 flex-wrap">
-            {(tradeSide === 'buy' ? BUY_PRESETS : SELL_PRESETS).map((preset) => (
+            {(tradeSide === 'dca'
+              ? DCA_PRESETS
+              : tradeSide === 'buy'
+                ? BUY_PRESETS
+                : SELL_PRESETS
+            ).map((preset) => (
               <button
                 key={preset}
                 type="button"
@@ -655,24 +734,91 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                     : 'bg-[#0B0C0E] text-[#A1A7B3] border-white/[0.14] hover:border-white/35 hover:text-[#F5F5F7]'
                 }`}
               >
-                {tradeSide === 'buy' ? `$${preset}` : `${preset} ${clean.displaySymbol}`}
+                {tradeSide === 'sell' ? `${preset} ${clean.displaySymbol}` : `$${preset}`}
               </button>
             ))}
           </div>
         </div>
 
+        {/* DCA Schedule Controls */}
+        {tradeSide === 'dca' && (
+          <div className="mb-3 p-3.5 bg-[#08090B] border border-white/[0.11] space-y-3">
+            <div>
+              <div className="text-[11.5px] text-[#7C8391] mb-1.5">Frequency</div>
+              <div className="grid grid-cols-4 border border-white/[0.14] divide-x divide-white/[0.14]">
+                {DCA_FREQUENCIES.map((freq, idx) => (
+                  <button
+                    key={freq.id}
+                    type="button"
+                    onClick={() => setDcaFrequencyIdx(idx)}
+                    className={`py-1.5 text-[12px] font-semibold cursor-pointer transition-colors ${
+                      dcaFrequencyIdx === idx
+                        ? 'bg-[#F5F2EB] text-[#060607]'
+                        : 'bg-[#0B0C0E] text-[#A1A7B3] hover:text-[#F5F5F7]'
+                    }`}
+                  >
+                    {freq.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between text-[11.5px] text-[#7C8391] mb-1.5">
+                <span>Number of orders</span>
+                <span className="tabular-nums text-[#F5F5F7] font-semibold">
+                  {dcaOrderCount} × {activeDcaFreq.label.toLowerCase()}
+                </span>
+              </div>
+              <div className="grid grid-cols-5 border border-white/[0.14] divide-x divide-white/[0.14]">
+                {DCA_ORDER_COUNTS.map((cnt) => (
+                  <button
+                    key={cnt}
+                    type="button"
+                    onClick={() => setDcaOrderCount(cnt)}
+                    className={`py-1.5 text-[12px] font-semibold tabular-nums cursor-pointer transition-colors ${
+                      dcaOrderCount === cnt
+                        ? 'bg-[#00DC82] text-[#060607]'
+                        : 'bg-[#0B0C0E] text-[#A1A7B3] hover:text-[#F5F5F7]'
+                    }`}
+                  >
+                    {cnt}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Order Summary Readout */}
         <div className="p-3.5 bg-[#08090B] border border-white/[0.11] space-y-2 text-[12.5px] mb-4 tabular-nums">
-          <div className="flex items-center justify-between">
-            <span className="text-[#7C8391]">
-              {tradeSide === 'buy' ? 'Est. receive' : 'Est. proceeds'}
-            </span>
-            <span className="text-[#F5F5F7] font-semibold">
-              {tradeSide === 'buy'
-                ? `${estShares > 0 ? estShares.toFixed(estShares >= 1 ? 4 : 6) : '0'} ${clean.rawSymbol}`
-                : formatPrice(estUsdc)}
-            </span>
-          </div>
+          {tradeSide === 'dca' ? (
+            <>
+              <div className="flex items-center justify-between">
+                <span className="text-[#7C8391]">Buy per order</span>
+                <span className="text-[#F5F5F7] font-semibold">
+                  ${dcaPerOrderUsdc.toFixed(2)} USDC / {activeDcaFreq.unit}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[#7C8391]">Est. total shares</span>
+                <span className="text-[#F5F5F7] font-semibold">
+                  {estShares > 0 ? estShares.toFixed(estShares >= 1 ? 4 : 6) : '0'} {clean.rawSymbol}
+                </span>
+              </div>
+            </>
+          ) : (
+            <div className="flex items-center justify-between">
+              <span className="text-[#7C8391]">
+                {tradeSide === 'buy' ? 'Est. receive' : 'Est. proceeds'}
+              </span>
+              <span className="text-[#F5F5F7] font-semibold">
+                {tradeSide === 'buy'
+                  ? `${estShares > 0 ? estShares.toFixed(estShares >= 1 ? 4 : 6) : '0'} ${clean.rawSymbol}`
+                  : formatPrice(estUsdc)}
+              </span>
+            </div>
+          )}
 
           <div className="flex items-center justify-between">
             <span className="text-[#7C8391]">Solana pool depth</span>
@@ -684,6 +830,15 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
             <span className="text-[#00DC82] font-semibold">$0.00 (0%)</span>
           </div>
         </div>
+
+        {dcaBelowMin && (
+          <div className="mb-4 px-3.5 py-2.5 border border-[#FF453A]/40 bg-[#FF453A]/10 flex items-start gap-2.5 text-[12.5px] text-[#FF453A]">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>
+              Jupiter Recurring requires a minimum total deposit of ${MIN_DCA_USDC} USDC.
+            </span>
+          </div>
+        )}
 
         {isThinPool && (
           <div className="mb-4 px-3.5 py-2.5 border border-[#F5B800]/40 bg-[#F5B800]/10 flex items-start gap-2.5 text-[12.5px] text-[#F5B800]">
@@ -697,22 +852,26 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
         {/* Primary Action: Opens Trustworthy Review Receipt */}
         <button
           type="button"
-          disabled={validInput <= 0}
+          disabled={validInput <= 0 || dcaBelowMin}
           onClick={openOrderReview}
           className="te-btn-orange w-full min-h-[46px] py-3.5 px-5 text-[14.5px] font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
         >
           <span>
             {validInput > 0
-              ? tradeSide === 'buy'
-                ? `Review Buy · $${validInput.toLocaleString('en-US')}`
-                : `Review Sell · ${validInput} ${clean.displaySymbol}`
+              ? tradeSide === 'dca'
+                ? `Review DCA · $${validInput.toLocaleString('en-US')} (${dcaOrderCount}×)`
+                : tradeSide === 'buy'
+                  ? `Review Buy · $${validInput.toLocaleString('en-US')}`
+                  : `Review Sell · ${validInput} ${clean.displaySymbol}`
               : 'Enter an amount to continue'}
           </span>
           <ArrowUpRight className="w-4 h-4" />
         </button>
 
         <p className="mt-3 text-center text-[12px] text-[#7C8391] leading-relaxed">
-          Routes via Jupiter on Solana. Final execution depends on live on-chain quote, slippage, and network fee.
+          {tradeSide === 'dca'
+            ? 'Automated on-chain recurring buys via Jupiter Recurring. Cancel anytime in Portfolio.'
+            : 'Routes via Jupiter on Solana. Final execution depends on live on-chain quote, slippage, and network fee.'}
         </p>
       </div>
     </div>
@@ -1438,10 +1597,14 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
           <div className="px-5 py-4 bg-[#FF4F00] text-[#060607] flex items-center justify-between">
             <h2 className="font-pixel text-[15px] font-bold">
               {swapTxSignature
-                ? 'Swap Confirmed on Solana'
-                : tradeSide === 'buy'
-                  ? `Confirm Buy · ${clean.displaySymbol}`
-                  : `Confirm Sell · ${clean.displaySymbol}`}
+                ? tradeSide === 'dca'
+                  ? 'DCA Schedule Live on Solana'
+                  : 'Swap Confirmed on Solana'
+                : tradeSide === 'dca'
+                  ? `Confirm DCA · ${clean.displaySymbol}`
+                  : tradeSide === 'buy'
+                    ? `Confirm Buy · ${clean.displaySymbol}`
+                    : `Confirm Sell · ${clean.displaySymbol}`}
             </h2>
             <button
               type="button"
@@ -1459,11 +1622,24 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                 <div className="p-4 bg-[#00DC82]/10 border border-[#00DC82]/35 flex items-start gap-3">
                   <Check className="w-5 h-5 text-[#00DC82] shrink-0 mt-0.5" />
                   <div className="text-[13.5px] text-[#F5F5F7] leading-relaxed">
-                    Your {tradeSide === 'buy' ? 'buy' : 'sell'} order for{' '}
-                    <span className="font-semibold">
-                      {clean.displayName} ({clean.rawSymbol})
-                    </span>{' '}
-                    landed on Solana via Jupiter.
+                    {tradeSide === 'dca' ? (
+                      <>
+                        Your automated DCA ({dcaOrderCount}× ${dcaPerOrderUsdc.toFixed(2)}{' '}
+                        {activeDcaFreq.label.toLowerCase()}) into{' '}
+                        <span className="font-semibold">
+                          {clean.displayName} ({clean.rawSymbol})
+                        </span>{' '}
+                        is now active on Solana via Jupiter Recurring.
+                      </>
+                    ) : (
+                      <>
+                        Your {tradeSide === 'buy' ? 'buy' : 'sell'} order for{' '}
+                        <span className="font-semibold">
+                          {clean.displayName} ({clean.rawSymbol})
+                        </span>{' '}
+                        landed on Solana via Jupiter.
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -1497,9 +1673,13 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
               <>
                 <div className="p-4 bg-[#0B0C0E] border border-white/[0.12] divide-y divide-white/[0.08] text-[13.5px] tabular-nums">
                   <div className="pb-3 flex items-center justify-between">
-                    <span className="text-[#7C8391]">Side</span>
+                    <span className="text-[#7C8391]">Mode</span>
                     <span className="font-bold uppercase text-[#F5F5F7]">
-                      {tradeSide === 'buy' ? 'Buy (USDC → RWA)' : 'Sell (RWA → USDC)'}
+                      {tradeSide === 'dca'
+                        ? 'Recurring DCA (USDC → RWA)'
+                        : tradeSide === 'buy'
+                          ? 'Buy (USDC → RWA)'
+                          : 'Sell (RWA → USDC)'}
                     </span>
                   </div>
                   <div className="py-3 flex items-center justify-between">
@@ -1510,44 +1690,65 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                   </div>
                   <div className="py-3 flex items-center justify-between">
                     <span className="text-[#7C8391]">
-                      {tradeSide === 'buy' ? 'Pay' : 'Sell'}
+                      {tradeSide === 'dca'
+                        ? 'Total deposit'
+                        : tradeSide === 'buy'
+                          ? 'Pay'
+                          : 'Sell'}
                     </span>
                     <span className="font-semibold text-[#F5F5F7]">
-                      {tradeSide === 'buy'
-                        ? `$${validInput.toLocaleString('en-US')} USDC`
-                        : `${validInput} ${clean.rawSymbol}`}
+                      {tradeSide === 'sell'
+                        ? `${validInput} ${clean.rawSymbol}`
+                        : `$${validInput.toLocaleString('en-US')} USDC`}
                     </span>
                   </div>
-                  <div className="py-3 flex items-center justify-between gap-2">
-                    <span className="text-[#7C8391] inline-flex items-center gap-1.5">
-                      <span>{swapQuote ? 'Live Jupiter quote' : 'Estimated output'}</span>
-                      <button
-                        type="button"
-                        onClick={() => void fetchSwapQuote()}
-                        disabled={quoteLoading}
-                        title="Refresh live quote"
-                        className="text-[#7C8391] hover:text-[#F5F5F7] cursor-pointer disabled:opacity-40"
-                      >
-                        <RefreshCw className={`w-3 h-3 ${quoteLoading ? 'animate-spin' : ''}`} />
-                      </button>
-                    </span>
-                    <span className="font-pixel text-[16px] font-bold text-[#FF4F00]">
-                      {quoteLoading ? (
-                        <span className="inline-flex items-center gap-1.5 text-[13px] text-[#A1A7B3] font-sans">
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          Quoting...
+                  {tradeSide === 'dca' ? (
+                    <>
+                      <div className="py-3 flex items-center justify-between">
+                        <span className="text-[#7C8391]">Schedule</span>
+                        <span className="font-semibold text-[#00DC82]">
+                          {dcaOrderCount} orders · {activeDcaFreq.label}
                         </span>
-                      ) : swapQuote && swapQuote.outAmountUi > 0 ? (
-                        tradeSide === 'buy'
-                          ? `${swapQuote.outAmountUi.toFixed(swapQuote.outAmountUi >= 1 ? 4 : 6)} ${clean.rawSymbol}`
-                          : formatPrice(swapQuote.outAmountUi)
-                      ) : tradeSide === 'buy' ? (
-                        `${estShares.toFixed(estShares >= 1 ? 4 : 6)} ${clean.rawSymbol}`
-                      ) : (
-                        formatPrice(estUsdc)
-                      )}
-                    </span>
-                  </div>
+                      </div>
+                      <div className="py-3 flex items-center justify-between">
+                        <span className="text-[#7C8391]">Per cycle</span>
+                        <span className="font-pixel text-[15px] font-bold text-[#FF4F00]">
+                          ${dcaPerOrderUsdc.toFixed(2)} USDC / {activeDcaFreq.unit}
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="py-3 flex items-center justify-between gap-2">
+                      <span className="text-[#7C8391] inline-flex items-center gap-1.5">
+                        <span>{swapQuote ? 'Live Jupiter quote' : 'Estimated output'}</span>
+                        <button
+                          type="button"
+                          onClick={() => void fetchSwapQuote()}
+                          disabled={quoteLoading}
+                          title="Refresh live quote"
+                          className="text-[#7C8391] hover:text-[#F5F5F7] cursor-pointer disabled:opacity-40"
+                        >
+                          <RefreshCw className={`w-3 h-3 ${quoteLoading ? 'animate-spin' : ''}`} />
+                        </button>
+                      </span>
+                      <span className="font-pixel text-[16px] font-bold text-[#FF4F00]">
+                        {quoteLoading ? (
+                          <span className="inline-flex items-center gap-1.5 text-[13px] text-[#A1A7B3] font-sans">
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            Quoting...
+                          </span>
+                        ) : swapQuote && swapQuote.outAmountUi > 0 ? (
+                          tradeSide === 'buy'
+                            ? `${swapQuote.outAmountUi.toFixed(swapQuote.outAmountUi >= 1 ? 4 : 6)} ${clean.rawSymbol}`
+                            : formatPrice(swapQuote.outAmountUi)
+                        ) : tradeSide === 'buy' ? (
+                          `${estShares.toFixed(estShares >= 1 ? 4 : 6)} ${clean.rawSymbol}`
+                        ) : (
+                          formatPrice(estUsdc)
+                        )}
+                      </span>
+                    </div>
+                  )}
                   {swapQuote && (
                     <div className="py-3 flex items-center justify-between text-[12.5px]">
                       <span className="text-[#7C8391]">Route &amp; impact</span>
@@ -1621,9 +1822,9 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                         <span>Signing &amp; Executing...</span>
                       </>
                     ) : !connected ? (
-                      <span>Connect Wallet to Swap</span>
+                      <span>{tradeSide === 'dca' ? 'Connect Wallet to DCA' : 'Connect Wallet to Swap'}</span>
                     ) : (
-                      <span>Sign &amp; Execute Swap</span>
+                      <span>{tradeSide === 'dca' ? 'Sign & Start DCA' : 'Sign & Execute Swap'}</span>
                     )}
                   </button>
                 </div>

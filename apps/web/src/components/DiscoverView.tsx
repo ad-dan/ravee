@@ -5,10 +5,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import {
-  assessGroupSpread,
   getAssetRouteSlug,
   getCleanAssetDisplay,
-  getShortProviderName,
   groupAssetsByUnderlying,
   type GroupedRwaAsset,
   type RwaAsset,
@@ -23,9 +21,15 @@ import {
   ArrowUpRight,
   Terminal,
   Plus,
+  Flame,
   X,
 } from 'lucide-react';
-import { fetchAssetChart, fetchAssets, fetchOverview } from '@/lib/api';
+import {
+  fetchAssetChart,
+  fetchAssets,
+  fetchOverview,
+  fetchPulseItems,
+} from '@/lib/api';
 import {
   CATEGORY_META,
   formatCompactUsd,
@@ -73,6 +77,18 @@ const HERO_RANGE_LABELS: Record<ChartRange, string> = {
   '30': 'past 30 days',
   '90': 'past 90 days',
 };
+
+function formatNewsAge(iso: string): string {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const m = Math.floor(diffSec / 60);
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
+}
 
 function buildSparklineFallback(sparkline?: number[]): [number, number][] {
   const spark = Array.isArray(sparkline)
@@ -125,6 +141,12 @@ export function DiscoverView() {
     queryKey: ['ravee-assets', 'all'],
     queryFn: () => fetchAssets({ limit: 300 }),
     staleTime: 120_000,
+  });
+
+  const { data: newsFeed = [], isLoading: newsLoading } = useQuery({
+    queryKey: ['ravee-pulse-news'],
+    queryFn: () => fetchPulseItems({ kind: 'news', limit: 12 }),
+    staleTime: 60_000,
   });
 
   useEffect(() => {
@@ -329,36 +351,28 @@ export function DiscoverView() {
       .slice(0, 14);
   }, [allGroups, tickerMode]);
 
-  const watchedAssets = useMemo(() => {
-    const map = new Map(allAssets.map((a) => [a.coingecko_id, a]));
-    return watchlistIds
-      .map((id) => map.get(id))
-      .filter((a): a is RwaAsset => Boolean(a));
-  }, [allAssets, watchlistIds]);
+  const assetById = useMemo(() => {
+    const map = new Map<string, RwaAsset>();
+    for (const a of allAssets) map.set(a.coingecko_id, a);
+    return map;
+  }, [allAssets]);
 
-  const providerSpreads = useMemo(() => {
-    return allGroups
-      .map((g) => {
-        const spread = assessGroupSpread(g);
-        if (!spread || spread.spread_pct < 0.08 || spread.spread_pct >= 15) return null;
-        return { group: g, spread };
-      })
-      .filter(
-        (
-          x
-        ): x is {
-          group: GroupedRwaAsset;
-          spread: NonNullable<ReturnType<typeof assessGroupSpread>>;
-        } => x !== null
-      )
+  const watchedAssets = useMemo(() => {
+    return watchlistIds
+      .map((id) => assetById.get(id))
+      .filter((a): a is RwaAsset => Boolean(a));
+  }, [assetById, watchlistIds]);
+
+  const hottestNews = useMemo(() => {
+    const sevRank: Record<string, number> = { high: 3, notable: 2, info: 1 };
+    return [...newsFeed]
       .sort((a, b) => {
-        if (a.spread.actionable !== b.spread.actionable) {
-          return a.spread.actionable ? -1 : 1;
-        }
-        return b.spread.spread_pct - a.spread.spread_pct;
+        const sr = (sevRank[b.severity] ?? 0) - (sevRank[a.severity] ?? 0);
+        if (sr !== 0) return sr;
+        return Date.parse(b.created_at) - Date.parse(a.created_at);
       })
       .slice(0, 4);
-  }, [allGroups]);
+  }, [newsFeed]);
 
   const handleSort = (col: SortKey) => {
     if (sortBy === col) {
@@ -710,7 +724,7 @@ export function DiscoverView() {
           </div>
         </div>
 
-        {/* Right: Watchlist + Provider Price Spreads */}
+        {/* Right: Watchlist + Hottest News */}
         <aside className="xl:col-span-4 border-t xl:border-t-0 xl:border-l border-white/[0.11] flex flex-col bg-[#060607]">
           {/* Watchlist Panel */}
           <div className="flex-1 flex flex-col">
@@ -849,94 +863,149 @@ export function DiscoverView() {
             )}
           </div>
 
-          {/* Provider Price Spreads (Honest Cross-Issuer Comparison) */}
-          {providerSpreads.length > 0 && (
-            <div className="border-t border-white/[0.11]">
-              <div className="px-5 py-3.5 bg-[#0B0C0E] border-b border-white/[0.11] border-l-[3px] border-l-[#FF4F00] flex items-center justify-between gap-2">
+          {/* Hottest News */}
+          <div className="border-t border-white/[0.11]">
+            <div className="px-5 py-3.5 bg-[#0B0C0E] border-b border-white/[0.11] border-l-[3px] border-l-[#FF4F00] flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Flame className="w-4 h-4 text-[#FF4F00]" />
                 <h2 className="font-pixel text-[14px] font-bold text-[#F5F5F7]">
-                  Provider price spreads
+                  Hottest news
                 </h2>
-                <span className="text-[11.5px] font-semibold text-[#FF4F00]">
-                  Live quotes
-                </span>
               </div>
+              <Link
+                href="/pulse"
+                className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#FF4F00] hover:underline"
+              >
+                <span>All pulse</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
 
+            {newsLoading ? (
+              <div className="p-5 space-y-3">
+                {[1, 2, 3].map((n) => (
+                  <div key={n} className="h-14 ravee-skeleton" />
+                ))}
+              </div>
+            ) : hottestNews.length === 0 ? (
+              <div className="px-5 py-8 text-center text-[13px] text-[#7C8391]">
+                No live headlines right now.{' '}
+                <Link href="/pulse" className="text-[#FF4F00] hover:underline">
+                  Open Pulse wire
+                </Link>
+              </div>
+            ) : (
               <div className="divide-y divide-white/[0.06]">
-                {providerSpreads.slice(0, 3).map(({ group, spread }) => {
-                  const clean = getCleanAssetDisplay(group.primary);
-                  const lowProvider = getShortProviderName(
-                    spread.cheaper.issuer,
-                    spread.cheaper.symbol,
-                    spread.cheaper.name
-                  );
-                  const highProvider = getShortProviderName(
-                    spread.pricier.issuer,
-                    spread.pricier.symbol,
-                    spread.pricier.name
-                  );
-                  return (
-                    <Link
-                      key={group.key}
-                      href={`/asset/${getAssetRouteSlug(spread.cheaper)}?provider=${encodeURIComponent(spread.cheaper.coingecko_id)}`}
-                      className="block px-5 py-3.5 hover:bg-[#0B0C0E] transition-colors group"
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                {hottestNews.map((item) => {
+                  const metrics = (item.metrics ?? {}) as Record<string, unknown>;
+                  const source =
+                    typeof metrics.source === 'string' && metrics.source
+                      ? metrics.source
+                      : 'Market Wire';
+                  const url = typeof metrics.url === 'string' ? metrics.url : null;
+                  const sentiment =
+                    typeof metrics.sentiment === 'string' ? metrics.sentiment : null;
+                  const seenSymbols = new Set<string>();
+                  const related = (item.related_asset_ids ?? [])
+                    .map((id) => assetById.get(id))
+                    .filter((a): a is RwaAsset => {
+                      if (!a) return false;
+                      const sym = getCleanAssetDisplay(a).displaySymbol;
+                      if (seenSymbols.has(sym)) return false;
+                      seenSymbols.add(sym);
+                      return true;
+                    })
+                    .slice(0, 2);
+
+                  const body = (
+                    <>
+                      <div className="flex items-center justify-between gap-2 mb-1.5 text-[11.5px]">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-[14.5px] font-semibold text-[#F5F5F7] group-hover:text-[#FF4F00] transition-colors truncate">
-                            {clean.displayName}
+                          {sentiment && sentiment !== 'neutral' && (
+                            <span
+                              aria-hidden="true"
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                sentiment === 'bullish'
+                                  ? 'bg-[#00DC82]'
+                                  : 'bg-[#FF453A]'
+                              }`}
+                            />
+                          )}
+                          <span className="font-semibold text-[#FF4F00] truncate">
+                            {source}
                           </span>
-                          <span className="text-[12px] text-[#7C8391] uppercase shrink-0">
-                            {clean.displaySymbol}
-                          </span>
+                          {item.severity === 'high' && (
+                            <span className="px-1.5 py-0.5 bg-[#FF453A]/12 border border-[#FF453A]/30 text-[#FF453A] text-[10.5px] font-semibold shrink-0">
+                              Hot
+                            </span>
+                          )}
                         </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
-                          <span
-                            className={`px-1.5 py-0.5 text-[11px] font-semibold ${
-                              spread.actionable
-                                ? 'bg-[#00DC82]/12 text-[#00DC82] border border-[#00DC82]/30'
-                                : 'bg-[#F5B800]/12 text-[#F5B800] border border-[#F5B800]/30'
-                            }`}
-                          >
-                            {spread.actionable ? 'Liquid' : 'Thin pool'}
-                          </span>
-                          <span className="px-1.5 py-0.5 bg-[#FF4F00]/15 border border-[#FF4F00]/40 text-[#FF4F00] text-[12px] font-bold">
-                            {spread.spread_pct.toFixed(2)}%
-                          </span>
-                        </div>
+                        <span className="text-[#7C8391] tabular-nums shrink-0 inline-flex items-center gap-1">
+                          {formatNewsAge(item.created_at)}
+                          <ArrowUpRight className="w-3 h-3 opacity-60 group-hover:opacity-100 group-hover:text-[#FF4F00] transition-opacity" />
+                        </span>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 text-[12px] tabular-nums">
-                        <div className="px-2.5 py-1.5 bg-[#08090B] border border-white/[0.08]">
-                          <div className="text-[#7C8391]">Lowest quote · {lowProvider}</div>
-                          <div className="text-[#F5F5F7] font-semibold mt-0.5">
-                            {formatPrice(spread.cheaper.price_usd)}{' '}
-                            <span className="text-[#7C8391] font-normal">
-                              · {formatCompactUsd(spread.cheaper.dex_liquidity_usd)}
-                            </span>
-                          </div>
-                        </div>
+                      <h3 className="text-[14px] font-semibold text-[#F5F5F7] group-hover:text-[#FF4F00] transition-colors leading-snug line-clamp-2">
+                        {item.title}
+                      </h3>
+                    </>
+                  );
 
-                        <div className="px-2.5 py-1.5 bg-[#08090B] border border-white/[0.08]">
-                          <div className="text-[#7C8391]">Highest · {highProvider}</div>
-                          <div className="text-[#A1A7B3] font-medium mt-0.5">
-                            {formatPrice(spread.pricier.price_usd)}{' '}
-                            <span className="text-[#7C8391] font-normal">
-                              · {formatCompactUsd(spread.pricier.dex_liquidity_usd)}
-                            </span>
-                          </div>
+                  return (
+                    <div
+                      key={item.id}
+                      className="px-5 py-3.5 hover:bg-[#0B0C0E] transition-colors group"
+                    >
+                      {url ? (
+                        <a
+                          href={url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="block"
+                        >
+                          {body}
+                        </a>
+                      ) : (
+                        <Link href="/pulse" className="block">
+                          {body}
+                        </Link>
+                      )}
+
+                      {related.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                          {related.map((a) => {
+                            const clean = getCleanAssetDisplay(a);
+                            const up = (a.price_change_24h ?? 0) >= 0;
+                            return (
+                              <Link
+                                key={a.coingecko_id}
+                                href={`/asset/${getAssetRouteSlug(a)}`}
+                                className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-[#08090B] border border-white/[0.12] hover:border-[#FF4F00] text-[11.5px] tabular-nums transition-colors"
+                              >
+                                <span className="font-semibold text-[#F5F5F7]">
+                                  {clean.displaySymbol}
+                                </span>
+                                {a.price_change_24h !== null && (
+                                  <span
+                                    className={`font-semibold ${
+                                      up ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                                    }`}
+                                  >
+                                    {formatPercent(a.price_change_24h)}
+                                  </span>
+                                )}
+                              </Link>
+                            );
+                          })}
                         </div>
-                      </div>
-                    </Link>
+                      )}
+                    </div>
                   );
                 })}
               </div>
-
-              <div className="px-5 py-2.5 border-t border-white/[0.08] bg-[#08090B] text-[11.5px] text-[#7C8391]">
-                Reference quotes across issuers; verify DEX pool depth &amp; slippage before executing.
-              </div>
-            </div>
-          )}
+            )}
+          </div>
         </aside>
       </section>
 

@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import { useWallet } from '@solana/wallet-adapter-react';
 import {
   Activity,
+  Layers,
   Radio,
   Briefcase,
   Search,
@@ -19,6 +20,7 @@ import { getMarketClockStatus, shortAddress, type MarketClockStatus } from '@/li
 
 const NAV_ITEMS = [
   { href: '/', label: 'Markets', icon: Activity },
+  { href: '/baskets', label: 'Baskets', icon: Layers },
   { href: '/pulse', label: 'Pulse', icon: Radio },
   { href: '/portfolio', label: 'Portfolio', icon: Briefcase },
 ];

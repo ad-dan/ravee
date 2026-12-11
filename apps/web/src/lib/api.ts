@@ -2,6 +2,15 @@ import type {
   CopilotCitation,
   CopilotIntent,
   CopilotRequest,
+  CreateBasketRequest,
+  DcaCancelRequest,
+  DcaCancelResponse,
+  DcaCreateOrderRequest,
+  DcaCreateOrderResponse,
+  DcaExecuteRequest,
+  DcaExecuteResponse,
+  DcaOrder,
+  EnrichedBasket,
   PulseKind,
   PulseSeverity,
   RwaAsset,
@@ -295,6 +304,97 @@ export async function executeSwapOrder(params: SwapExecuteRequest): Promise<Swap
     throw new Error(json.error ?? `Swap execution failed (HTTP ${res.status})`);
   }
   return json;
+}
+
+export async function createDcaOrder(
+  params: DcaCreateOrderRequest
+): Promise<DcaCreateOrderResponse> {
+  const res = await fetch(`${AGENTS_API_URL}/api/dca/create`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const json = (await res.json()) as DcaCreateOrderResponse;
+  if (!res.ok || json.error) {
+    throw new Error(json.error ?? `DCA order creation failed (HTTP ${res.status})`);
+  }
+  return json;
+}
+
+export async function executeDcaOrder(
+  params: DcaExecuteRequest
+): Promise<DcaExecuteResponse> {
+  const res = await fetch(`${AGENTS_API_URL}/api/dca/execute`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const json = (await res.json()) as DcaExecuteResponse;
+  if (!res.ok || json.status === 'Failed') {
+    throw new Error(json.error ?? `DCA execution failed (HTTP ${res.status})`);
+  }
+  return json;
+}
+
+export async function cancelDcaOrder(
+  params: DcaCancelRequest
+): Promise<DcaCancelResponse> {
+  const res = await fetch(`${AGENTS_API_URL}/api/dca/cancel`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const json = (await res.json()) as DcaCancelResponse;
+  if (!res.ok || json.error) {
+    throw new Error(json.error ?? `DCA cancel failed (HTTP ${res.status})`);
+  }
+  return json;
+}
+
+export async function fetchDcaOrders(
+  user: string,
+  status: 'active' | 'history' = 'active'
+): Promise<DcaOrder[]> {
+  const qs = new URLSearchParams({ user, status });
+  const fromAgents = await fetchFromAgents<{ orders: DcaOrder[]; total: number }>(
+    `/api/dca/orders?${qs.toString()}`,
+    8000
+  );
+  return fromAgents?.orders ?? [];
+}
+
+export async function fetchBaskets(wallet?: string): Promise<EnrichedBasket[]> {
+  const qs = wallet ? `?wallet=${encodeURIComponent(wallet)}` : '';
+  const fromAgents = await fetchFromAgents<{ baskets: EnrichedBasket[]; total: number }>(
+    `/api/baskets${qs}`,
+    7500
+  );
+  return fromAgents?.baskets ?? [];
+}
+
+export async function createCustomBasket(
+  params: CreateBasketRequest
+): Promise<EnrichedBasket> {
+  const res = await fetch(`${AGENTS_API_URL}/api/baskets`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const json = (await res.json()) as { basket?: EnrichedBasket; error?: string };
+  if (!res.ok || !json.basket) {
+    throw new Error(json.error ?? `Failed to create basket (HTTP ${res.status})`);
+  }
+  return json.basket;
+}
+
+export async function deleteCustomBasket(id: string, wallet: string): Promise<boolean> {
+  const res = await fetch(
+    `${AGENTS_API_URL}/api/baskets/${encodeURIComponent(id)}?wallet=${encodeURIComponent(wallet)}`,
+    { method: 'DELETE' }
+  );
+  if (!res.ok) return false;
+  const json = (await res.json()) as { deleted?: boolean };
+  return Boolean(json.deleted);
 }
 
 export async function fetchAssetNews(id: string): Promise<RwaAssetNewsItem[]> {
