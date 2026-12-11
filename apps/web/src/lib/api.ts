@@ -63,6 +63,30 @@ async function fetchFromAgents<T>(path: string, timeoutMs = 4500): Promise<T | n
   }
 }
 
+async function requestAgentsJson<T>(
+  path: string,
+  init: RequestInit = {},
+  timeoutMs = 15_000
+): Promise<{ ok: boolean; status: number; data: T | null }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${AGENTS_API_URL}${path}`, {
+      ...init,
+      signal: controller.signal,
+    });
+    const data = (await res.json().catch(() => null)) as T | null;
+    return { ok: res.ok, status: res.status, data };
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') {
+      throw new Error('Request timed out. Try again.');
+    }
+    throw new Error('Could not reach Ravee server. Check your connection.');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function fetchOverview(): Promise<RwaMarketOverview> {
   const fromAgents = await fetchFromAgents<RwaMarketOverview>('/api/overview');
   if (fromAgents) return fromAgents;
@@ -270,87 +294,105 @@ export async function createPredictionOrder(params: {
   isYes: boolean;
   amountUsd: number;
 }): Promise<PredictionOrderResponse> {
-  const res = await fetch(`${AGENTS_API_URL}/api/predictions/order`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
-  const json = (await res.json()) as PredictionOrderResponse;
-  if (!res.ok) {
-    throw new Error(json.error ?? `Order failed (HTTP ${res.status})`);
+  const { ok, status, data } = await requestAgentsJson<PredictionOrderResponse>(
+    '/api/predictions/order',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    },
+    15_000
+  );
+  if (!ok || !data) {
+    throw new Error(data?.error ?? `Order failed (HTTP ${status})`);
   }
-  return json;
+  return data;
 }
 
 export async function createSwapOrder(params: SwapOrderRequest): Promise<SwapOrderResponse> {
-  const res = await fetch(`${AGENTS_API_URL}/api/swap/order`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
-  const json = (await res.json()) as SwapOrderResponse;
-  if (!res.ok || json.error) {
-    throw new Error(json.error ?? `Swap quote failed (HTTP ${res.status})`);
+  const { ok, status, data } = await requestAgentsJson<SwapOrderResponse>(
+    '/api/swap/order',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    },
+    15_000
+  );
+  if (!ok || !data || data.error) {
+    throw new Error(data?.error ?? `Could not get a quote (HTTP ${status})`);
   }
-  return json;
+  return data;
 }
 
 export async function executeSwapOrder(params: SwapExecuteRequest): Promise<SwapExecuteResponse> {
-  const res = await fetch(`${AGENTS_API_URL}/api/swap/execute`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
-  const json = (await res.json()) as SwapExecuteResponse;
-  if (!res.ok || json.status === 'Failed') {
-    throw new Error(json.error ?? `Swap execution failed (HTTP ${res.status})`);
+  const { ok, status, data } = await requestAgentsJson<SwapExecuteResponse>(
+    '/api/swap/execute',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    },
+    25_000
+  );
+  if (!ok || !data || data.status === 'Failed') {
+    throw new Error(data?.error ?? `Swap failed (HTTP ${status})`);
   }
-  return json;
+  return data;
 }
 
 export async function createDcaOrder(
   params: DcaCreateOrderRequest
 ): Promise<DcaCreateOrderResponse> {
-  const res = await fetch(`${AGENTS_API_URL}/api/dca/create`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
-  const json = (await res.json()) as DcaCreateOrderResponse;
-  if (!res.ok || json.error) {
-    throw new Error(json.error ?? `DCA order creation failed (HTTP ${res.status})`);
+  const { ok, status, data } = await requestAgentsJson<DcaCreateOrderResponse>(
+    '/api/dca/create',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    },
+    15_000
+  );
+  if (!ok || !data || data.error) {
+    throw new Error(data?.error ?? `Could not set up recurring buy (HTTP ${status})`);
   }
-  return json;
+  return data;
 }
 
 export async function executeDcaOrder(
   params: DcaExecuteRequest
 ): Promise<DcaExecuteResponse> {
-  const res = await fetch(`${AGENTS_API_URL}/api/dca/execute`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
-  const json = (await res.json()) as DcaExecuteResponse;
-  if (!res.ok || json.status === 'Failed') {
-    throw new Error(json.error ?? `DCA execution failed (HTTP ${res.status})`);
+  const { ok, status, data } = await requestAgentsJson<DcaExecuteResponse>(
+    '/api/dca/execute',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    },
+    25_000
+  );
+  if (!ok || !data || data.status === 'Failed') {
+    throw new Error(data?.error ?? `Recurring buy failed (HTTP ${status})`);
   }
-  return json;
+  return data;
 }
 
 export async function cancelDcaOrder(
   params: DcaCancelRequest
 ): Promise<DcaCancelResponse> {
-  const res = await fetch(`${AGENTS_API_URL}/api/dca/cancel`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
-  const json = (await res.json()) as DcaCancelResponse;
-  if (!res.ok || json.error) {
-    throw new Error(json.error ?? `DCA cancel failed (HTTP ${res.status})`);
+  const { ok, status, data } = await requestAgentsJson<DcaCancelResponse>(
+    '/api/dca/cancel',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    },
+    15_000
+  );
+  if (!ok || !data || data.error) {
+    throw new Error(data?.error ?? `Could not cancel recurring buy (HTTP ${status})`);
   }
-  return json;
+  return data;
 }
 
 export async function fetchDcaOrders(
@@ -367,11 +409,15 @@ export async function fetchDcaOrders(
 
 export async function fetchBaskets(wallet?: string): Promise<EnrichedBasket[]> {
   const qs = wallet ? `?wallet=${encodeURIComponent(wallet)}` : '';
-  const fromAgents = await fetchFromAgents<{ baskets: EnrichedBasket[]; total: number }>(
-    `/api/baskets${qs}`,
-    7500
-  );
-  return fromAgents?.baskets ?? [];
+  const { ok, status, data } = await requestAgentsJson<{
+    baskets: EnrichedBasket[];
+    total: number;
+    error?: string;
+  }>(`/api/baskets${qs}`, {}, 8500);
+  if (!ok || !data) {
+    throw new Error(data?.error ?? `Could not load baskets (HTTP ${status})`);
+  }
+  return data.baskets ?? [];
 }
 
 export async function fetchBasketDetail(id: string): Promise<EnrichedBasket | null> {
@@ -435,34 +481,43 @@ export async function fetchBasketNews(id: string): Promise<RwaAssetNewsItem[]> {
 export async function createCustomBasket(
   params: CreateBasketRequest
 ): Promise<EnrichedBasket> {
-  const res = await fetch(`${AGENTS_API_URL}/api/baskets`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
-  const json = (await res.json()) as { basket?: EnrichedBasket; error?: string };
-  if (!res.ok || !json.basket) {
-    throw new Error(json.error ?? `Failed to create basket (HTTP ${res.status})`);
+  const { ok, status, data } = await requestAgentsJson<{
+    basket?: EnrichedBasket;
+    error?: string;
+  }>(
+    '/api/baskets',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    },
+    12_000
+  );
+  if (!ok || !data?.basket) {
+    throw new Error(data?.error ?? `Could not save basket (HTTP ${status})`);
   }
-  return json.basket;
+  return data.basket;
 }
 
 export async function deleteCustomBasket(id: string, wallet: string): Promise<boolean> {
-  const res = await fetch(
-    `${AGENTS_API_URL}/api/baskets/${encodeURIComponent(id)}?wallet=${encodeURIComponent(wallet)}`,
-    { method: 'DELETE' }
+  const { ok, data } = await requestAgentsJson<{ deleted?: boolean }>(
+    `/api/baskets/${encodeURIComponent(id)}?wallet=${encodeURIComponent(wallet)}`,
+    { method: 'DELETE' },
+    10_000
   );
-  if (!res.ok) return false;
-  const json = (await res.json()) as { deleted?: boolean };
-  return Boolean(json.deleted);
+  return ok && Boolean(data?.deleted);
 }
 
 export async function fetchKaminoMarkets(): Promise<KaminoLeverageMarket[]> {
-  const fromAgents = await fetchFromAgents<{
+  const { ok, status, data } = await requestAgentsJson<{
     markets: KaminoLeverageMarket[];
     total: number;
-  }>('/api/kamino/markets', 8000);
-  return fromAgents?.markets ?? [];
+    error?: string;
+  }>('/api/kamino/markets', {}, 9000);
+  if (!ok || !data) {
+    throw new Error(data?.error ?? `Could not load borrow markets (HTTP ${status})`);
+  }
+  return data.markets ?? [];
 }
 
 export async function fetchKaminoPositions(wallet: string): Promise<KaminoUserPosition[]> {

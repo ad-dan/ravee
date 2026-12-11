@@ -28,7 +28,7 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   title: 'ravee · real-world markets on solana',
   description:
-    'Track and trade US stocks, ETFs, treasuries, and gold on Solana 24/7 with live prices, multi-issuer spreads, and on-chain DEX depth.',
+    'Track and trade US stocks, ETFs, bonds, and gold on Solana, 24/7.',
 };
 
 export default function RootLayout({
@@ -45,21 +45,14 @@ export default function RootLayout({
             <main className="flex-1 min-w-0">{children}</main>
             <footer className="border-t border-white/[0.11] bg-[#060607]">
               <div className="px-5 sm:px-8 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                <div className="flex items-center gap-3 flex-wrap">
+                <div className="flex items-center gap-3">
                   <RaveeMark size={18} />
                   <span className="font-pixel text-[15px] font-bold tracking-[-0.02em] text-[#F5F5F7] lowercase">
                     ravee
                   </span>
-                  <span className="text-white/20" aria-hidden="true">
-                    /
-                  </span>
-                  <span className="text-[13px] text-[#A1A7B3]">
-                    Real-world markets on Solana, open 24/7
-                  </span>
                 </div>
-                <div className="flex flex-col sm:items-end gap-1 text-[12px] text-[#7C8391]">
-                  <span>Live market data by CoinGecko and GeckoTerminal</span>
-                  <span>Reference quotes only; verify pool depth and slippage before trading.</span>
+                <div className="text-[12px] text-[#7C8391]">
+                  Data: CoinGecko &amp; GeckoTerminal
                 </div>
               </div>
             </footer>

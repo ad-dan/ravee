@@ -13,14 +13,14 @@
   --border-strong: rgba(255, 255, 255, 0.22);
   --border-dashed: rgba(255, 255, 255, 0.24);
 
-  --accent-orange: #ff4f00;
-  --accent-orange-hover: #ff661f;
-  --accent-orange-soft: rgba(255, 79, 0, 0.12);
+  --accent-orange: #ff7a00;
+  --accent-orange-hover: #ff8f24;
+  --accent-orange-soft: rgba(255, 122, 0, 0.12);
 
   --market-up: #00dc82;
   --market-up-soft: rgba(0, 220, 130, 0.11);
-  --market-down: #ff453a;
-  --market-down-soft: rgba(255, 69, 58, 0.11);
+  --market-down: #ff3b5c;
+  --market-down-soft: rgba(255, 59, 92, 0.11);
   --accent-amber: #f5b800;
   --accent-lime: #c8ff2e;
 
@@ -88,7 +88,7 @@ video {
   outline: none;
 }
 
-/* Native <dialog> modal scroll containment & backdrop */
+/* Native <dialog> modal scroll containment, backdrop & top-layer entry/exit motion */
 dialog:modal {
   overscroll-behavior: contain;
   margin: auto;
@@ -98,13 +98,75 @@ dialog:modal {
   border: none;
   padding: 0;
   color: var(--text-primary);
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 160ms;
+  transition-timing-function: var(--ease-sharp);
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog:modal {
+    transform: translateY(6px) scale(0.98);
+  }
+  dialog:modal[data-variant='sheet'] {
+    transform: translateY(18px);
+  }
+}
+
+:is(dialog[open]):where(:not([data-closing])) {
+  opacity: 1;
+}
+
+@starting-style {
+  :is(dialog[open]):where(:not([data-closing])) {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(dialog[open]):where(:not([data-closing])) {
+    transform: translateY(0) scale(1);
+  }
+
+  @starting-style {
+    :is(dialog[open]):where(:not([data-closing])) {
+      transform: translateY(6px) scale(0.98);
+    }
+    :is(dialog[open][data-variant='sheet']):where(:not([data-closing])) {
+      transform: translateY(18px);
+    }
+  }
 }
 
 dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
+  background: rgba(4, 4, 6, 0);
+  backdrop-filter: blur(0px);
+  transition-property: background-color, backdrop-filter, display, overlay;
+  transition-duration: 160ms;
+  transition-timing-function: var(--ease-sharp);
+  transition-behavior: allow-discrete;
+}
+
+:is(dialog[open]):where(:not([data-closing]))::backdrop {
   background: rgba(4, 4, 6, 0.82);
   backdrop-filter: blur(6px);
+}
+
+@starting-style {
+  :is(dialog[open]):where(:not([data-closing]))::backdrop {
+    background: rgba(4, 4, 6, 0);
+    backdrop-filter: blur(0px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog:modal,
+  dialog::backdrop {
+    transition-duration: 80ms;
+  }
 }
 
 /* Tactile hardware button primitives (explicit transitions only) */
@@ -175,7 +237,7 @@ dialog::backdrop {
 .te-dashed-slot:hover,
 .te-dashed-slot:focus-within {
   border-color: var(--accent-orange);
-  background-color: rgba(255, 79, 0, 0.03);
+  background-color: rgba(255, 122, 0, 0.03);
 }
 
 .te-panel-header {
@@ -219,7 +281,139 @@ dialog::backdrop {
 }
 
 .te-led-pulse {
-  animation: te-led-pulse 2.2s var(--ease-sharp) infinite;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: te-led-pulse 2.2s var(--ease-sharp) infinite;
+  }
+}
+
+/* Route stage entrance (keeps SideRail locked, crisp OLED refresh) */
+@keyframes te-page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes te-page-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.te-page-enter {
+  animation: te-page-fade 100ms ease-out both;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: te-page-enter 160ms var(--ease-sharp) both;
+  }
+}
+
+/* SideRail active indicator detent */
+@keyframes te-rail-snap {
+  from {
+    transform: scaleY(0.35);
+    opacity: 0.4;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.te-rail-indicator {
+  transform-origin: center;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: te-rail-snap 180ms var(--ease-sharp) both;
+  }
+}
+
+/* Watchlist star pop microinteraction */
+@keyframes te-star-pop {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.28);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.te-star-pop {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: te-star-pop 220ms var(--ease-sharp);
+  }
+}
+
+/* Live price tick flash (single soft pulse on value update) */
+@keyframes te-tick-up {
+  0% {
+    color: var(--market-up);
+    background-color: rgba(0, 220, 130, 0.16);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes te-tick-down {
+  0% {
+    color: var(--market-down);
+    background-color: rgba(255, 59, 92, 0.16);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.te-tick-up {
+  animation: te-tick-up 520ms var(--ease-sharp);
+}
+
+.te-tick-down {
+  animation: te-tick-down 520ms var(--ease-sharp);
+}
+
+/* Chart live endpoint pulse ring */
+@keyframes te-chart-ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+.te-chart-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: te-chart-ring 2.2s var(--ease-sharp) infinite;
+  }
+}
+
+/* Tactile press detent for chips, tabs & icon buttons */
+.te-press {
+  transition:
+    transform 100ms var(--ease-sharp),
+    background-color 140ms var(--ease-sharp),
+    border-color 140ms var(--ease-sharp),
+    color 140ms var(--ease-sharp);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .te-press:active:not(:disabled) {
+    transform: translateY(1px) scale(0.985);
+  }
 }
 
 @keyframes ravee-shimmer {
@@ -276,7 +470,9 @@ dialog::backdrop {
 .ravee-ticker-track {
   display: flex;
   width: max-content;
-  animation: ravee-ticker 44s linear infinite;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: ravee-ticker 44s linear infinite;
+  }
 }
 
 .ravee-ticker-wrap:hover .ravee-ticker-track {
@@ -288,15 +484,5 @@ dialog::backdrop {
   .touch-target {
     min-height: 44px;
     min-width: 44px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
   }
 }

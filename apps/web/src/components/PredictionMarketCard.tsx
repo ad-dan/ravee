@@ -6,7 +6,7 @@ import { VersionedTransaction } from '@solana/web3.js';
 import type { RwaPredictionMarket } from '@ravee/shared';
 import { ArrowUpRight, Check, Loader2, X } from 'lucide-react';
 import { createPredictionOrder } from '@/lib/api';
-import { formatCompactUsd, formatPrice } from '@/lib/format';
+import { formatCompactUsd, formatPrice, friendlyErrorMessage, sanitizeDecimalInput } from '@/lib/format';
 import { useUI } from './Providers';
 
 interface PredictionMarketCardProps {
@@ -69,9 +69,7 @@ export function PredictionMarketCard({ market }: PredictionMarketCardProps) {
       });
 
       if (!res.transaction) {
-        setErrorMsg(
-          `Need at least $${validAmount} USDC in your Solana wallet to place this order.`
-        );
+        setErrorMsg(`Need $${validAmount} USDC.`);
         return;
       }
 
@@ -79,8 +77,7 @@ export function PredictionMarketCard({ market }: PredictionMarketCardProps) {
       const signature = await sendTransaction(tx, connection);
       setTxSignature(signature);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Transaction cancelled or failed.';
-      setErrorMsg(msg);
+      setErrorMsg(friendlyErrorMessage(err, 'Transaction cancelled.'));
     } finally {
       setSubmitting(false);
     }
@@ -94,7 +91,7 @@ export function PredictionMarketCard({ market }: PredictionMarketCardProps) {
           href={market.url}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-[14px] font-medium text-[#F5F5F7] hover:text-[#FF4F00] leading-snug transition-colors"
+          className="text-[14px] font-medium text-[#F5F5F7] hover:text-[#FF7A00] leading-snug transition-colors"
         >
           {market.title}
         </a>
@@ -113,7 +110,7 @@ export function PredictionMarketCard({ market }: PredictionMarketCardProps) {
       {/* Split Yes / No Probability Bar */}
       <div className="h-[4px] w-full bg-white/[0.08] flex gap-[2px] mt-2.5 mb-3">
         <div className="h-full bg-[#00DC82]" style={{ width: `${market.yes_pct}%` }} />
-        <div className="h-full bg-[#FF453A]" style={{ width: `${market.no_pct}%` }} />
+        <div className="h-full bg-[#FF3B5C]" style={{ width: `${market.no_pct}%` }} />
       </div>
 
       {/* Direct Yes / No Trade Buttons */}
@@ -135,8 +132,8 @@ export function PredictionMarketCard({ market }: PredictionMarketCardProps) {
           onClick={() => handleToggleSide('no')}
           className={`min-h-[38px] py-2 px-3 text-[13px] font-semibold tabular-nums border transition-colors cursor-pointer ${
             selectedSide === 'no'
-              ? 'bg-[#FF453A] text-[#060607] border-[#FF453A]'
-              : 'bg-[#08090B] text-[#FF453A] border-[#FF453A]/35 hover:border-[#FF453A] hover:bg-[#FF453A]/10'
+              ? 'bg-[#FF3B5C] text-[#060607] border-[#FF3B5C]'
+              : 'bg-[#08090B] text-[#FF3B5C] border-[#FF3B5C]/35 hover:border-[#FF3B5C] hover:bg-[#FF3B5C]/10'
           }`}
         >
           No {market.no_pct}%
@@ -145,7 +142,7 @@ export function PredictionMarketCard({ market }: PredictionMarketCardProps) {
 
       {market.volume_usd > 0 && !selectedSide && (
         <div className="text-[12px] text-[#7C8391] tabular-nums">
-          {formatCompactUsd(market.volume_usd)} volume · {market.venue}
+          {formatCompactUsd(market.volume_usd)} vol · {market.venue}
         </div>
       )}
 
@@ -153,15 +150,12 @@ export function PredictionMarketCard({ market }: PredictionMarketCardProps) {
       {selectedSide && (
         <div className="mt-3 pt-3 border-t border-dashed border-white/[0.2] space-y-3">
           <div className="flex items-center justify-between text-[12px]">
-            <span className="text-[#A1A7B3]">
-              Position:{' '}
-              <span
-                className={`font-semibold uppercase ${
-                  selectedSide === 'yes' ? 'text-[#00DC82]' : 'text-[#FF453A]'
-                }`}
-              >
-                {selectedSide} ({sidePct}¢ implied)
-              </span>
+            <span
+              className={`font-semibold tabular-nums ${
+                selectedSide === 'yes' ? 'text-[#00DC82]' : 'text-[#FF3B5C]'
+              }`}
+            >
+              {sidePct}¢ / share
             </span>
             <button
               type="button"
@@ -180,14 +174,14 @@ export function PredictionMarketCard({ market }: PredictionMarketCardProps) {
                 type="text"
                 inputMode="decimal"
                 value={amountInput}
-                onChange={(e) => setAmountInput(e.target.value.replace(/[^0-9.]/g, ''))}
+                onChange={(e) => setAmountInput(sanitizeDecimalInput(e.target.value))}
                 aria-label="USDC amount"
                 className="w-20 bg-transparent text-[15px] font-semibold text-[#F5F5F7] tabular-nums focus:outline-none"
               />
               <span className="text-[12px] text-[#7C8391]">USDC</span>
             </div>
             <div className="text-right text-[12px] tabular-nums">
-              <span className="text-[#7C8391]">Max payout </span>
+              <span className="text-[#7C8391]">Payout </span>
               <span className="text-[#F5F5F7] font-semibold">
                 {estPayout > 0 ? formatPrice(estPayout) : '$0.00'}
               </span>
@@ -203,10 +197,10 @@ export function PredictionMarketCard({ market }: PredictionMarketCardProps) {
             {submitting ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Preparing transaction...</span>
+                <span>Confirming...</span>
               </>
             ) : !connected ? (
-              <span>Connect wallet to trade</span>
+              <span>Connect wallet</span>
             ) : (
               <span>
                 Buy {selectedSide.toUpperCase()} · ${validAmount || 0} USDC
@@ -215,7 +209,7 @@ export function PredictionMarketCard({ market }: PredictionMarketCardProps) {
           </button>
 
           {errorMsg && (
-            <p className="text-[12px] text-[#FF453A] leading-snug">{errorMsg}</p>
+            <p className="text-[12px] text-[#FF3B5C] leading-snug">{errorMsg}</p>
           )}
 
           {txSignature && (

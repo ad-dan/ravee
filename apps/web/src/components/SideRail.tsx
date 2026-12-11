@@ -8,7 +8,7 @@ import {
   Activity,
   Layers,
   Zap,
-  Radio,
+  Newspaper,
   Briefcase,
   Search,
   Terminal,
@@ -23,7 +23,7 @@ const NAV_ITEMS = [
   { href: '/', label: 'Markets', icon: Activity },
   { href: '/baskets', label: 'Baskets', icon: Layers },
   { href: '/leverage', label: 'Leverage', icon: Zap },
-  { href: '/pulse', label: 'Pulse', icon: Radio },
+  { href: '/news', label: 'News', icon: Newspaper },
   { href: '/portfolio', label: 'Portfolio', icon: Briefcase },
 ];
 
@@ -55,10 +55,10 @@ export function SideRail() {
           {/* Brand Cap */}
           <Link
             href="/"
-            className="h-[72px] w-full bg-[#FF4F00] hover:bg-[#FF661F] text-[#060607] flex flex-col items-center justify-center gap-1 border-b border-black/40 transition-colors duration-150"
+            className="group h-[72px] w-full bg-[#FF7A00] hover:bg-[#FF8F24] text-[#060607] flex flex-col items-center justify-center gap-1 border-b border-black/40 transition-colors duration-150"
             aria-label="Ravee Home"
           >
-            <RaveeMark size={20} inverted />
+            <RaveeMark size={26} inverted interactive />
             <span className="font-pixel text-[12px] font-bold tracking-[-0.02em] lowercase leading-none">
               ravee
             </span>
@@ -84,12 +84,12 @@ export function SideRail() {
                   {active && (
                     <span
                       aria-hidden="true"
-                      className="absolute inset-y-0 left-0 w-[3px] bg-[#FF4F00]"
+                      className="te-rail-indicator absolute inset-y-0 left-0 w-[3px] bg-[#FF7A00]"
                     />
                   )}
                   <Icon
                     className={`w-[18px] h-[18px] ${
-                      active ? 'text-[#FF4F00]' : ''
+                      active ? 'text-[#FF7A00]' : ''
                     }`}
                   />
                   <span className="text-[11px] font-semibold leading-none">{label}</span>
@@ -111,12 +111,12 @@ export function SideRail() {
             <button
               type="button"
               onClick={() => openCopilot()}
-              title="Open Ravee Copilot (⌘J)"
-              aria-label="Open Ravee Copilot"
-              className="h-[68px] w-full bg-[#060607] text-[#FF4F00] hover:bg-[#FF4F00] hover:text-[#060607] flex flex-col items-center justify-center gap-1.5 transition-[background-color,color] duration-150 cursor-pointer"
+              title="Ask Ravee (⌘J)"
+              aria-label="Ask Ravee"
+              className="h-[68px] w-full bg-[#060607] text-[#FF7A00] hover:bg-[#FF7A00] hover:text-[#060607] flex flex-col items-center justify-center gap-1.5 transition-[background-color,color] duration-150 cursor-pointer"
             >
               <Terminal className="w-[18px] h-[18px]" />
-              <span className="text-[11px] font-bold leading-none">Copilot</span>
+              <span className="text-[11px] font-bold leading-none">Ask</span>
             </button>
           </nav>
         </div>
@@ -183,8 +183,8 @@ export function SideRail() {
 
       {/* Mobile Compact Sticky Top Header */}
       <header className="flex md:hidden sticky top-0 z-40 items-center justify-between px-4 h-14 bg-[#060607]/95 backdrop-blur-md border-b border-white/[0.11]">
-        <Link href="/" className="flex items-center gap-2.5 min-h-[44px]" aria-label="Ravee Home">
-          <RaveeMark size={22} />
+        <Link href="/" className="group flex items-center gap-2.5 min-h-[44px]" aria-label="Ravee Home">
+          <RaveeMark size={24} interactive />
           <div className="flex items-center gap-2">
             <span className="font-pixel text-[18px] font-bold text-[#F5F5F7] lowercase leading-none">
               ravee
@@ -203,7 +203,7 @@ export function SideRail() {
             aria-label="Search markets"
             className="te-dashed-slot min-h-[38px] px-3 py-1.5 text-[13px] text-[#F5F5F7] cursor-pointer inline-flex items-center gap-1.5"
           >
-            <Search className="w-3.5 h-3.5 text-[#FF4F00]" />
+            <Search className="w-3.5 h-3.5 text-[#FF7A00]" />
             <span>Search</span>
           </button>
 
@@ -249,10 +249,10 @@ export function SideRail() {
               {active && (
                 <span
                   aria-hidden="true"
-                  className="absolute top-0 inset-x-0 h-[2.5px] bg-[#FF4F00]"
+                  className="absolute top-0 inset-x-0 h-[2.5px] bg-[#FF7A00]"
                 />
               )}
-              <Icon className={`w-4 h-4 ${active ? 'text-[#FF4F00]' : ''}`} />
+              <Icon className={`w-4 h-4 ${active ? 'text-[#FF7A00]' : ''}`} />
               <span className="text-[11px] leading-none">{label}</span>
             </Link>
           );
@@ -260,10 +260,10 @@ export function SideRail() {
         <button
           type="button"
           onClick={() => openCopilot()}
-          className="flex-1 min-h-[54px] pt-1.5 pb-1 flex flex-col items-center justify-center gap-1 text-[#FF4F00] font-semibold cursor-pointer hover:bg-[#111317] transition-colors duration-150"
+          className="flex-1 min-h-[54px] pt-1.5 pb-1 flex flex-col items-center justify-center gap-1 text-[#FF7A00] font-semibold cursor-pointer hover:bg-[#111317] transition-colors duration-150"
         >
           <Terminal className="w-4 h-4" />
-          <span className="text-[11px] leading-none">Copilot</span>
+          <span className="text-[11px] leading-none">Ask</span>
         </button>
       </nav>
     </>

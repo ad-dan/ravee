@@ -1,5 +1,6 @@
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
+import { compress } from 'hono/compress';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
@@ -62,6 +63,7 @@ import { getLlmModel, isLlmConfigured } from './llm.js';
 
 const app = new Hono();
 
+app.use('*', compress());
 app.use(
   '*',
   cors({
@@ -129,6 +131,7 @@ const SORT_COLUMNS = new Set([
 const ALLOWED_CHART_DAYS = new Set(['1', '7', '14', '30', '90', '180', '365', 'max']);
 
 app.get('/health', (c) => {
+  c.header('Cache-Control', 'no-store');
   return c.json({
     status: 'ok',
     service: 'ravee-agents',
@@ -435,6 +438,7 @@ app.get('/api/dca/orders', async (c) => {
   }
 
   const orders = await fetchJupiterDcaOrders(user, statusParam);
+  c.header('Cache-Control', 'private, no-store');
   return c.json({ orders, total: orders.length });
 });
 
@@ -459,6 +463,10 @@ app.get('/api/baskets/:id', async (c) => {
     if (!basket) {
       return c.json({ error: `Basket "${id}" not found` }, 404);
     }
+    c.header(
+      'Cache-Control',
+      basket.kind === 'curated' ? 'public, max-age=60, stale-while-revalidate=300' : 'private, no-store'
+    );
     return c.json({ basket });
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
@@ -584,6 +592,7 @@ app.get('/api/kamino/positions', async (c) => {
   }
   try {
     const positions = await fetchKaminoUserPositions(wallet);
+    c.header('Cache-Control', 'private, no-store');
     return c.json({ positions, total: positions.length });
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : String(err) }, 502);
@@ -645,7 +654,9 @@ app.get('/api/assets/:id/chart', async (c) => {
   }
 
   try {
-    const chart = await fetchCoinMarketChart(id, days);
+    const resolved = await resolveAssetFast(id);
+    const chartId = resolved?.coingecko_id ?? id;
+    const chart = await fetchCoinMarketChart(chartId, days);
     const maxAge = days === '1' || days === '7' ? 120 : 600;
     c.header('Cache-Control', `public, max-age=${maxAge}, stale-while-revalidate=3600`);
     return c.json(chart);

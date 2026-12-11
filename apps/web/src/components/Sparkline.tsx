@@ -72,7 +72,7 @@ export function Sparkline({
     };
   }, [data, positive, width, height]);
 
-  const stroke = isUp ? '#00DC82' : '#FF453A';
+  const stroke = isUp ? '#00DC82' : '#FF3B5C';
 
   if (!path) {
     return (

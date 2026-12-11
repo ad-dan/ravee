@@ -2,6 +2,9 @@ import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
   transpilePackages: ['@ravee/shared'],
+  experimental: {
+    optimizePackageImports: ['lucide-react'],
+  },
   webpack(config) {
     config.resolve.extensionAlias = {
       '.js': ['.ts', '.tsx', '.js'],

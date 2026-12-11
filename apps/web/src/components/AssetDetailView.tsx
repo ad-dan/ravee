@@ -46,6 +46,8 @@ import {
   formatNumber,
   formatPercent,
   formatPrice,
+  friendlyErrorMessage,
+  sanitizeDecimalInput,
   shortAddress,
 } from '@/lib/format';
 import { useWatchlist } from '@/hooks/useWatchlist';
@@ -58,7 +60,7 @@ import {
   type ChartRange,
   type ScrubPoint,
 } from './ScrubbablePriceChart';
-import { HardwareEmptyState, ModalDialog } from './ui/Primitives';
+import { HardwareEmptyState, ModalDialog, PriceFlash } from './ui/Primitives';
 
 interface AssetDetailViewProps {
   id: string;
@@ -142,6 +144,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
     data: detail,
     isLoading,
     isError,
+    refetch: refetchDetail,
   } = useQuery({
     queryKey: ['ravee-asset', id],
     queryFn: () => fetchAssetDetail(id),
@@ -193,32 +196,30 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
     }
   };
 
+  const activeTargetId = selectedVariantId ?? detail?.asset?.coingecko_id ?? id;
+
   const { data: chartData, isLoading: chartLoading } = useQuery({
-    queryKey: ['ravee-chart', asset?.coingecko_id ?? id, range],
+    queryKey: ['ravee-chart', activeTargetId, range],
     queryFn: () =>
-      fetchAssetChart(asset?.coingecko_id ?? id, range, asset?.sparkline_7d),
-    enabled: Boolean(asset),
+      fetchAssetChart(activeTargetId, range, asset?.sparkline_7d),
     staleTime: 180_000,
   });
 
   const { data: predictions = [], isLoading: predictionsLoading } = useQuery({
-    queryKey: ['ravee-predictions', canonicalId],
-    queryFn: () => fetchAssetPredictions(canonicalId),
-    enabled: Boolean(detail?.asset),
+    queryKey: ['ravee-predictions', id],
+    queryFn: () => fetchAssetPredictions(id),
     staleTime: 600_000,
   });
 
   const { data: newsItems = [], isLoading: newsLoading } = useQuery({
-    queryKey: ['ravee-asset-news', canonicalId],
-    queryFn: () => fetchAssetNews(canonicalId),
-    enabled: Boolean(detail?.asset),
+    queryKey: ['ravee-asset-news', id],
+    queryFn: () => fetchAssetNews(id),
     staleTime: 600_000,
   });
 
   const { data: technicals, isLoading: technicalsLoading } = useQuery({
-    queryKey: ['ravee-technicals', asset?.coingecko_id ?? id],
-    queryFn: () => fetchAssetTechnicals(asset?.coingecko_id ?? id),
-    enabled: Boolean(asset),
+    queryKey: ['ravee-technicals', activeTargetId],
+    queryFn: () => fetchAssetTechnicals(activeTargetId),
     staleTime: 600_000,
   });
 
@@ -431,7 +432,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
       return order;
     } catch (err) {
       setSwapQuote(null);
-      setSwapError(err instanceof Error ? err.message : 'Unable to fetch live Jupiter quote.');
+      setSwapError(err instanceof Error ? err.message : 'Could not get a quote right now.');
       return null;
     } finally {
       setQuoteLoading(false);
@@ -457,16 +458,28 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
     return (
       <div className="px-6 py-20">
         <HardwareEmptyState
-          variant="search"
-          title="Asset not found"
-          description="This market may have moved to another ticker or is no longer tracked."
+          variant={isError ? 'signal' : 'search'}
+          title={isError ? 'Could not load asset' : 'Asset not found'}
           action={
-            <Link
-              href="/"
-              className="te-btn-orange inline-flex items-center gap-2 px-5 py-3 text-[14px] font-bold"
-            >
-              <ArrowLeft className="w-4 h-4" /> Back to markets
-            </Link>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              {isError && (
+                <button
+                  type="button"
+                  onClick={() => void refetchDetail()}
+                  className="te-btn-orange inline-flex items-center gap-2 px-5 py-3 text-[14px] font-bold cursor-pointer"
+                >
+                  <RefreshCw className="w-4 h-4" /> Try again
+                </button>
+              )}
+              <Link
+                href="/"
+                className={`${
+                  isError ? 'te-btn-outline' : 'te-btn-orange'
+                } inline-flex items-center gap-2 px-5 py-3 text-[14px] font-bold`}
+              >
+                <ArrowLeft className="w-4 h-4" /> Back to markets
+              </Link>
+            </div>
           }
         />
       </div>
@@ -524,7 +537,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
 
   const handleShare = async () => {
     const url = typeof window !== 'undefined' ? window.location.href : '';
-    const text = `${clean.displayName} (${clean.displaySymbol}) is ${formatPrice(asset.price_usd)} (${formatPercent(asset.price_change_24h)} today) on Solana. View on Ravee: ${url}`;
+    const text = `${clean.displayName} (${clean.displaySymbol}) is ${formatPrice(asset.price_usd)} (${formatPercent(asset.price_change_24h)} today): ${url}`;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedShare(true);
@@ -572,7 +585,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
 
         if (!dcaOrder.transaction || !dcaOrder.requestId) {
           setSwapError(
-            dcaOrder.error ?? 'Insufficient USDC balance or Jupiter Recurring unavailable.'
+            dcaOrder.error ?? 'Not enough USDC, or recurring buys are unavailable right now.'
           );
           return;
         }
@@ -587,7 +600,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
         });
 
         if (!execRes.signature) {
-          setSwapError(execRes.error ?? 'DCA order failed to land on Solana.');
+          setSwapError(execRes.error ?? "Auto-buy didn't go through. Try again.");
           return;
         }
 
@@ -605,7 +618,8 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
 
       if (!freshOrder.transaction || !freshOrder.requestId) {
         setSwapError(
-          `Insufficient ${tradeSide === 'buy' ? 'USDC' : clean.rawSymbol} balance in your wallet or route unavailable.`
+          freshOrder.error ??
+            `Not enough ${tradeSide === 'buy' ? 'USDC' : clean.rawSymbol}, or no route found.`
         );
         return;
       }
@@ -621,13 +635,13 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
       });
 
       if (!execRes.signature) {
-        setSwapError(execRes.error ?? 'Transaction failed to land on Solana.');
+        setSwapError(execRes.error ?? "Swap didn't go through. Try again.");
         return;
       }
 
       setSwapTxSignature(execRes.signature);
     } catch (err) {
-      setSwapError(err instanceof Error ? err.message : 'Transaction cancelled or failed.');
+      setSwapError(friendlyErrorMessage(err, 'Transaction cancelled.'));
     } finally {
       setSwapExecuting(false);
     }
@@ -647,7 +661,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
             onClick={() => switchSide('buy')}
             className={`px-3.5 py-1.5 text-[13px] font-bold cursor-pointer transition-colors ${
               tradeSide === 'buy'
-                ? 'bg-[#FF4F00] text-[#060607]'
+                ? 'bg-[#FF7A00] text-[#060607]'
                 : 'bg-[#08090B] text-[#A1A7B3] hover:text-[#F5F5F7]'
             }`}
           >
@@ -687,13 +701,13 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
           <button
             type="button"
             onClick={() => handleSelectVariant(cheaperPeer.peer.coingecko_id)}
-            className="w-full mb-4 px-3.5 py-2.5 border border-[#FF4F00] bg-[#FF4F00]/10 hover:bg-[#FF4F00] text-[#F5F5F7] hover:text-[#060607] flex items-center justify-between text-[13px] font-semibold transition-colors group cursor-pointer"
+            className="w-full mb-4 px-3.5 py-2.5 border border-[#FF7A00] bg-[#FF7A00]/10 hover:bg-[#FF7A00] text-[#F5F5F7] hover:text-[#060607] flex items-center justify-between text-[13px] font-semibold transition-colors group cursor-pointer"
           >
             <span>
-              {getCleanAssetDisplay(cheaperPeer.peer).providerShort} is quoted{' '}
-              {cheaperPeer.savePct.toFixed(2)}% lower
+              {getCleanAssetDisplay(cheaperPeer.peer).providerShort} is{' '}
+              {cheaperPeer.savePct.toFixed(2)}% cheaper
             </span>
-            <span className="inline-flex items-center gap-1 text-[#FF4F00] group-hover:text-[#060607]">
+            <span className="inline-flex items-center gap-1 text-[#FF7A00] group-hover:text-[#060607]">
               Switch <ArrowUpRight className="w-3.5 h-3.5" />
             </span>
           </button>
@@ -704,10 +718,10 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
           <div className="flex items-center justify-between text-[12.5px] text-[#7C8391] mb-1.5">
             <label htmlFor="order-amount-input">
               {tradeSide === 'dca'
-                ? 'Total deposit (USDC)'
+                ? 'Total (USDC)'
                 : tradeSide === 'buy'
-                  ? 'Pay amount (USDC)'
-                  : `Sell amount (${clean.displaySymbol})`}
+                  ? 'Pay (USDC)'
+                  : `Sell (${clean.displaySymbol})`}
             </label>
             <span className="tabular-nums text-[#A1A7B3]">
               {formatPrice(asset.price_usd)} / share
@@ -724,8 +738,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
               inputMode="decimal"
               value={amountInput}
               onChange={(e) => {
-                const cleaned = e.target.value.replace(/[^0-9.]/g, '');
-                setAmountInput(cleaned);
+                setAmountInput(sanitizeDecimalInput(e.target.value));
               }}
               placeholder="0"
               className="w-full bg-transparent font-pixel text-[32px] font-bold text-[#F5F5F7] focus:outline-none"
@@ -749,7 +762,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                 key={preset}
                 type="button"
                 onClick={() => setAmountInput(preset)}
-                className={`px-2.5 py-1 text-[12px] font-semibold tabular-nums border transition-colors cursor-pointer ${
+                className={`te-press px-2.5 py-1 text-[12px] font-semibold tabular-nums border cursor-pointer ${
                   amountInput === preset
                     ? 'bg-[#F5F2EB] text-[#060607] border-[#F5F2EB]'
                     : 'bg-[#0B0C0E] text-[#A1A7B3] border-white/[0.14] hover:border-white/35 hover:text-[#F5F5F7]'
@@ -786,7 +799,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
 
             <div>
               <div className="flex items-center justify-between text-[11.5px] text-[#7C8391] mb-1.5">
-                <span>Number of orders</span>
+                <span>Orders</span>
                 <span className="tabular-nums text-[#F5F5F7] font-semibold">
                   {dcaOrderCount} × {activeDcaFreq.label.toLowerCase()}
                 </span>
@@ -816,7 +829,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
           {tradeSide === 'dca' ? (
             <>
               <div className="flex items-center justify-between">
-                <span className="text-[#7C8391]">Buy per order</span>
+                <span className="text-[#7C8391]">Per order</span>
                 <span className="text-[#F5F5F7] font-semibold">
                   ${dcaPerOrderUsdc.toFixed(2)} USDC / {activeDcaFreq.unit}
                 </span>
@@ -842,31 +855,27 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
           )}
 
           <div className="flex items-center justify-between">
-            <span className="text-[#7C8391]">Solana pool depth</span>
+            <span className="text-[#7C8391]">Liquidity</span>
             <LiquidityMeter liquidityUsd={asset.dex_liquidity_usd} showTier />
           </div>
 
           <div className="flex items-center justify-between">
-            <span className="text-[#7C8391]">Ravee platform fee</span>
-            <span className="text-[#00DC82] font-semibold">$0.00 (0%)</span>
+            <span className="text-[#7C8391]">Ravee fee</span>
+            <span className="text-[#00DC82] font-semibold">Free</span>
           </div>
         </div>
 
         {dcaBelowMin && (
-          <div className="mb-4 px-3.5 py-2.5 border border-[#FF453A]/40 bg-[#FF453A]/10 flex items-start gap-2.5 text-[12.5px] text-[#FF453A]">
+          <div className="mb-4 px-3.5 py-2.5 border border-[#FF3B5C]/40 bg-[#FF3B5C]/10 flex items-start gap-2.5 text-[12.5px] text-[#FF3B5C]">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>
-              Jupiter Recurring requires a minimum total deposit of ${MIN_DCA_USDC} USDC.
-            </span>
+            <span>Min ${MIN_DCA_USDC} USDC.</span>
           </div>
         )}
 
         {isThinPool && (
           <div className="mb-4 px-3.5 py-2.5 border border-[#F5B800]/40 bg-[#F5B800]/10 flex items-start gap-2.5 text-[12.5px] text-[#F5B800]">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>
-              Thin Solana DEX depth ({formatCompactUsd(asset.dex_liquidity_usd)}). Larger orders may experience higher price impact.
-            </span>
+            <span>Low liquidity. Large orders may slip.</span>
           </div>
         )}
 
@@ -880,28 +889,22 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
           <span>
             {validInput > 0
               ? tradeSide === 'dca'
-                ? `Review DCA · $${validInput.toLocaleString('en-US')} (${dcaOrderCount}×)`
+                ? `Review Auto-Buy · $${validInput.toLocaleString('en-US')} (${dcaOrderCount}×)`
                 : tradeSide === 'buy'
                   ? `Review Buy · $${validInput.toLocaleString('en-US')}`
                   : `Review Sell · ${validInput} ${clean.displaySymbol}`
-              : 'Enter an amount to continue'}
+              : 'Enter an amount'}
           </span>
           <ArrowUpRight className="w-4 h-4" />
         </button>
 
-        <p className="mt-3 text-center text-[12px] text-[#7C8391] leading-relaxed">
-          {tradeSide === 'dca'
-            ? 'Automated on-chain recurring buys via Jupiter Recurring. Cancel anytime in Portfolio.'
-            : 'Routes via Jupiter on Solana. Final execution depends on live on-chain quote, slippage, and network fee.'}
-        </p>
-
         {bestKaminoMatch && (
           <Link
             href={`/leverage?asset=${encodeURIComponent(clean.displaySymbol)}`}
-            className="mt-4 px-3.5 py-2.5 bg-[#08090B] border border-white/[0.14] hover:border-[#FF4F00] flex items-center justify-between gap-2 text-[12.5px] transition-colors group"
+            className="mt-4 px-3.5 py-2.5 bg-[#08090B] border border-white/[0.14] hover:border-[#FF7A00] flex items-center justify-between gap-2 text-[12.5px] transition-colors group"
           >
             <span className="inline-flex items-center gap-2 text-[#A1A7B3] group-hover:text-[#F5F5F7] min-w-0">
-              <Zap className="w-3.5 h-3.5 text-[#FF4F00] shrink-0" />
+              <Zap className="w-3.5 h-3.5 text-[#FF7A00] shrink-0" />
               <span className="truncate">
                 Up to <strong className="text-[#F5F5F7]">{bestKaminoMatch.maxLeverage.toFixed(1)}x</strong> on Kamino ·{' '}
                 <strong className="text-[#00DC82]">
@@ -910,7 +913,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                 {bestKaminoMatch.debtSymbol}
               </span>
             </span>
-            <ArrowUpRight className="w-3.5 h-3.5 text-[#FF4F00] shrink-0" />
+            <ArrowUpRight className="w-3.5 h-3.5 text-[#FF7A00] shrink-0" />
           </Link>
         )}
       </div>
@@ -928,7 +931,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
           <ArrowLeft className="w-4 h-4 shrink-0" />
           <span>Markets</span>
           <span className="hidden sm:inline text-white/25">/</span>
-          <span className="hidden sm:inline text-[#FF4F00] font-semibold">{catMeta.label}</span>
+          <span className="hidden sm:inline text-[#FF7A00] font-semibold">{catMeta.label}</span>
         </Link>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -937,13 +940,13 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
             onClick={() =>
               openCopilot({
                 activeAssetId: asset.coingecko_id,
-                initialPrompt: `Analyze ${clean.displayName} (${asset.symbol.toUpperCase()}) on Solana — compare issuers, DEX liquidity, and active spreads.`,
+                initialPrompt: `Compare issuers for ${clean.displayName} (${asset.symbol.toUpperCase()}). Which has the best price and liquidity?`,
               })
             }
             className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[12.5px] font-semibold cursor-pointer"
           >
-            <Terminal className="w-3.5 h-3.5 text-[#FF4F00]" />
-            <span className="hidden sm:inline">Ask Copilot</span>
+            <Terminal className="w-3.5 h-3.5 text-[#FF7A00]" />
+            <span className="hidden sm:inline">Ask Ravee</span>
           </button>
 
           <button
@@ -953,7 +956,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
           >
             <Star
               className={`w-3.5 h-3.5 ${
-                watched ? 'fill-[#FF4F00] text-[#FF4F00]' : 'text-[#A1A7B3]'
+                watched ? 'fill-[#FF7A00] text-[#FF7A00]' : 'text-[#A1A7B3]'
               }`}
             />
             <span>{watched ? 'Watching' : 'Watch'}</span>
@@ -1003,20 +1006,27 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                     </span>
                   </div>
                   <p className="text-[13.5px] text-[#A1A7B3] mt-1">
-                    {catMeta.label} · Token <span className="text-[#F5F5F7] font-medium">{clean.rawSymbol}</span> by{' '}
-                    <span className="text-[#F5F5F7] font-medium">{clean.providerShort}</span> · Open 24/7
+                    {catMeta.label} · <span className="text-[#F5F5F7] font-medium">{clean.rawSymbol}</span> ·{' '}
+                    <span className="text-[#F5F5F7] font-medium">{clean.providerShort}</span>
                   </p>
                 </div>
               </div>
 
               <div className="sm:text-right tabular-nums shrink-0">
                 <div className="font-pixel text-[40px] sm:text-[54px] font-bold tracking-[-0.03em] leading-none text-[#F5F5F7]">
-                  {formatPrice(displayStats.price)}
+                  {scrubPoint ? (
+                    formatPrice(displayStats.price)
+                  ) : (
+                    <PriceFlash
+                      value={displayStats.price}
+                      formatted={formatPrice(displayStats.price)}
+                    />
+                  )}
                 </div>
                 <div className="mt-2.5 flex sm:justify-end items-center gap-2 text-[14.5px]">
                   <span
                     className={`font-semibold inline-flex items-center gap-1 ${
-                      displayStats.isUp ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                      displayStats.isUp ? 'text-[#00DC82]' : 'text-[#FF3B5C]'
                     }`}
                   >
                     <span aria-hidden="true" className="text-[9px]">
@@ -1057,9 +1067,9 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                         liveSignals.tone === 'bullish'
                           ? 'text-[#00DC82]'
                           : liveSignals.tone === 'bearish'
-                            ? 'text-[#FF453A]'
+                            ? 'text-[#FF3B5C]'
                             : liveSignals.tone === 'oversold'
-                              ? 'text-[#FF4F00]'
+                              ? 'text-[#FF7A00]'
                               : 'text-[#F5F5F7]'
                       }`}
                     >
@@ -1072,9 +1082,9 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                           liveSignals.tone === 'bullish'
                             ? 'bg-[#00DC82]'
                             : liveSignals.tone === 'bearish'
-                              ? 'bg-[#FF453A]'
+                              ? 'bg-[#FF3B5C]'
                               : liveSignals.tone === 'oversold'
-                                ? 'bg-[#FF4F00]'
+                                ? 'bg-[#FF7A00]'
                                 : 'bg-[#F5F5F7]';
                         return (
                           <span
@@ -1097,9 +1107,9 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                       chip.tone === 'up'
                         ? 'border-[#00DC82]/35 bg-[#00DC82]/10 text-[#00DC82]'
                         : chip.tone === 'down'
-                          ? 'border-[#FF453A]/35 bg-[#FF453A]/10 text-[#FF453A]'
+                          ? 'border-[#FF3B5C]/35 bg-[#FF3B5C]/10 text-[#FF3B5C]'
                           : chip.tone === 'accent'
-                            ? 'border-[#FF4F00]/45 bg-[#FF4F00]/10 text-[#FF4F00]'
+                            ? 'border-[#FF7A00]/45 bg-[#FF7A00]/10 text-[#FF7A00]'
                             : 'border-white/[0.16] text-[#A1A7B3]';
 
                     return (
@@ -1139,7 +1149,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                             style={{ width: `${technicals.range_52w_pct}%` }}
                           />
                           <span
-                            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[6px] h-[12px] bg-[#FF4F00]"
+                            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[6px] h-[12px] bg-[#FF7A00]"
                             style={{ left: `${technicals.range_52w_pct}%` }}
                           />
                         </>
@@ -1167,7 +1177,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                             technicals.rsi_signal === 'Oversold'
                               ? 'text-[#00DC82]'
                               : technicals.rsi_signal === 'Overbought'
-                                ? 'text-[#FF4F00]'
+                                ? 'text-[#FF7A00]'
                                 : 'text-[#A1A7B3]'
                           }`}
                         >
@@ -1181,7 +1191,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                         aria-hidden="true"
                       />
                       <span
-                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[5px] h-[10px] bg-[#FF4F00]"
+                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[5px] h-[10px] bg-[#FF7A00]"
                         style={{ left: `${Math.min(100, Math.max(0, technicals.rsi_14))}%` }}
                       />
                     </div>
@@ -1199,7 +1209,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                   <div>
                     <div
                       className={`text-[15px] font-semibold ${
-                        technicals.trend_positive ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                        technicals.trend_positive ? 'text-[#00DC82]' : 'text-[#FF3B5C]'
                       }`}
                     >
                       {technicals.trend_label}
@@ -1228,7 +1238,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                       <span
                         className={`text-[12px] font-semibold ${
                           technicals.volatility_label === 'High'
-                            ? 'text-[#FF4F00]'
+                            ? 'text-[#FF7A00]'
                             : technicals.volatility_label === 'Low'
                               ? 'text-[#00DC82]'
                               : 'text-[#A1A7B3]'
@@ -1258,7 +1268,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                       ? 'text-[#7C8391]'
                       : technicals.return_1y >= 0
                         ? 'text-[#00DC82]'
-                        : 'text-[#FF453A]'
+                        : 'text-[#FF3B5C]'
                   }`}
                 >
                   {technicalsLoading ? '…' : formatPercent(technicals?.return_1y)}
@@ -1273,7 +1283,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                       ? 'text-[#7C8391]'
                       : technicals.return_30d >= 0
                         ? 'text-[#00DC82]'
-                        : 'text-[#FF453A]'
+                        : 'text-[#FF3B5C]'
                   }`}
                 >
                   {technicalsLoading ? '…' : formatPercent(technicals?.return_30d)}
@@ -1286,7 +1296,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                   className={`text-[15px] font-semibold tabular-nums ${
                     (asset.price_change_7d ?? 0) >= 0
                       ? 'text-[#00DC82]'
-                      : 'text-[#FF453A]'
+                      : 'text-[#FF3B5C]'
                   }`}
                 >
                   {formatPercent(asset.price_change_7d)}
@@ -1305,15 +1315,10 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
           {/* Provider Comparison & Execution Quality */}
           {providerComparison.length > 0 && (
             <section>
-              <div className="px-5 sm:px-8 py-4 te-panel-header flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-pixel text-[15px] font-bold text-[#F5F5F7]">
-                    Compare issuers for {asset.underlying_ticker}
-                  </h2>
-                  <p className="text-[13px] text-[#A1A7B3] mt-0.5">
-                    Ranked by Solana DEX execution score (liquidity depth, 24h DEX activity, and quote efficiency).
-                  </p>
-                </div>
+              <div className="px-5 sm:px-8 py-4 te-panel-header flex items-center justify-between gap-2">
+                <h2 className="font-pixel text-[15px] font-bold text-[#F5F5F7]">
+                  Issuers
+                </h2>
               </div>
 
               <div className="divide-y divide-white/[0.08]">
@@ -1334,7 +1339,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                         {isCurrent && (
                           <span
                             aria-hidden="true"
-                            className="absolute inset-y-0 left-0 w-[3px] bg-[#FF4F00]"
+                            className="absolute inset-y-0 left-0 w-[3px] bg-[#FF7A00]"
                           />
                         )}
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1354,18 +1359,18 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                                   {item.symbol}
                                 </span>
                                 {exec?.verdict === 'preferred' && (
-                                  <span className="px-1.5 py-0.5 bg-[#FF4F00]/15 border border-[#FF4F00]/40 text-[#FF4F00] text-[11px] font-semibold">
-                                    Preferred execution
+                                  <span className="px-1.5 py-0.5 bg-[#FF7A00]/15 border border-[#FF7A00]/40 text-[#FF7A00] text-[11px] font-semibold">
+                                    Recommended
                                   </span>
                                 )}
                                 {isBestPrice && (
                                   <span className="px-1.5 py-0.5 bg-[#00DC82]/12 border border-[#00DC82]/35 text-[#00DC82] text-[11px] font-semibold">
-                                    Lowest quote
+                                    Lowest price
                                   </span>
                                 )}
                                 {exec?.verdict === 'thin_liquidity' && (
                                   <span className="px-1.5 py-0.5 bg-[#F5B800]/12 border border-[#F5B800]/35 text-[#F5B800] text-[11px] font-semibold">
-                                    Thin depth
+                                    Low liquidity
                                   </span>
                                 )}
                               </div>
@@ -1393,7 +1398,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                                     ? `${Math.abs(diffPct).toFixed(2)}% lower`
                                     : diffPct > 0
                                       ? `${diffPct.toFixed(2)}% higher`
-                                      : 'Equal quote'}
+                                      : 'Same price'}
                               </div>
                             </div>
 
@@ -1410,30 +1415,27 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
 
           {/* On-Chain & Backing Verification */}
           <section className="px-5 sm:px-8 py-6 bg-[#08090B]">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div className="mb-4">
               <h2 className="font-pixel text-[14px] font-bold text-[#F5F5F7]">
-                On-chain &amp; backing details
+                Token details
               </h2>
-              <span className="text-[12px] text-[#7C8391]">
-                Token {clean.rawSymbol} · Issuer {asset.issuer}
-              </span>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4 text-[13px] tabular-nums">
               <div className="p-3 bg-[#0B0C0E] border border-white/[0.1]">
-                <div className="text-[12px] text-[#7C8391]">Token market cap</div>
+                <div className="text-[12px] text-[#7C8391]">Market cap</div>
                 <div className="text-[#F5F5F7] font-semibold mt-0.5">
                   {formatCompactUsd(asset.market_cap)}
                 </div>
               </div>
               <div className="p-3 bg-[#0B0C0E] border border-white/[0.1]">
-                <div className="text-[12px] text-[#7C8391]">Solana DEX depth</div>
+                <div className="text-[12px] text-[#7C8391]">Liquidity</div>
                 <div className="text-[#F5F5F7] font-semibold mt-0.5">
                   {formatCompactUsd(asset.dex_liquidity_usd)}
                 </div>
               </div>
               <div className="p-3 bg-[#0B0C0E] border border-white/[0.1]">
-                <div className="text-[12px] text-[#7C8391]">Primary DEX venue</div>
+                <div className="text-[12px] text-[#7C8391]">Main venue</div>
                 <div className="text-[#F5F5F7] font-semibold mt-0.5">
                   {formatDexName(asset.top_dex_name)}
                 </div>
@@ -1469,7 +1471,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                 rel="noopener noreferrer"
                 className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] text-[#A1A7B3]"
               >
-                Solscan explorer <ExternalLink className="w-3 h-3" />
+                Solscan <ExternalLink className="w-3 h-3" />
               </a>
 
               <a
@@ -1478,7 +1480,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                 rel="noopener noreferrer"
                 className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] text-[#A1A7B3]"
               >
-                GeckoTerminal pool <ExternalLink className="w-3 h-3" />
+                GeckoTerminal <ExternalLink className="w-3 h-3" />
               </a>
             </div>
           </section>
@@ -1508,7 +1510,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
               </div>
             ) : predictions.length === 0 ? (
               <div className="px-6 py-7 text-[13px] text-[#7C8391]">
-                No active Solana prediction markets found for {clean.displayName}.
+                None live.
               </div>
             ) : (
               <div className="divide-y divide-white/[0.08]">
@@ -1535,7 +1537,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
               </div>
             ) : newsItems.length === 0 ? (
               <div className="px-6 py-7 text-[13px] text-[#7C8391]">
-                No recent headlines found for {clean.displayName}.
+                No recent news.
               </div>
             ) : (
               <div className="divide-y divide-white/[0.08]">
@@ -1547,7 +1549,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                     rel="noopener noreferrer"
                     className="block px-5 sm:px-6 py-4 hover:bg-[#0B0C0E] transition-colors group"
                   >
-                    <div className="text-[14px] font-medium text-[#F5F5F7] group-hover:text-[#FF4F00] leading-snug transition-colors mb-2 line-clamp-3">
+                    <div className="text-[14px] font-medium text-[#F5F5F7] group-hover:text-[#FF7A00] leading-snug transition-colors mb-2 line-clamp-3">
                       {item.title}
                     </div>
                     <div className="flex items-center justify-between text-[12px] text-[#7C8391]">
@@ -1582,7 +1584,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
               className={`text-[12px] font-semibold ${
                 (asset.price_change_24h ?? 0) >= 0
                   ? 'text-[#00DC82]'
-                  : 'text-[#FF453A]'
+                  : 'text-[#FF3B5C]'
               }`}
             >
               {formatPercent(asset.price_change_24h)}
@@ -1634,14 +1636,14 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
         maxWidthClass="max-w-[460px]"
       >
         <div className="w-full bg-[#060607] border border-white/[0.22] shadow-[0_24px_64px_rgba(0,0,0,0.85)] overflow-hidden">
-          <div className="px-5 py-4 bg-[#FF4F00] text-[#060607] flex items-center justify-between">
+          <div className="px-5 py-4 bg-[#FF7A00] text-[#060607] flex items-center justify-between">
             <h2 className="font-pixel text-[15px] font-bold">
               {swapTxSignature
                 ? tradeSide === 'dca'
-                  ? 'DCA Schedule Live on Solana'
-                  : 'Swap Confirmed on Solana'
+                  ? 'Auto-Buy Active'
+                  : 'Swap Confirmed'
                 : tradeSide === 'dca'
-                  ? `Confirm DCA · ${clean.displaySymbol}`
+                  ? `Confirm Auto-Buy · ${clean.displaySymbol}`
                   : tradeSide === 'buy'
                     ? `Confirm Buy · ${clean.displaySymbol}`
                     : `Confirm Sell · ${clean.displaySymbol}`}
@@ -1664,20 +1666,14 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                   <div className="text-[13.5px] text-[#F5F5F7] leading-relaxed">
                     {tradeSide === 'dca' ? (
                       <>
-                        Your automated DCA ({dcaOrderCount}× ${dcaPerOrderUsdc.toFixed(2)}{' '}
-                        {activeDcaFreq.label.toLowerCase()}) into{' '}
-                        <span className="font-semibold">
-                          {clean.displayName} ({clean.rawSymbol})
-                        </span>{' '}
-                        is now active on Solana via Jupiter Recurring.
+                        {dcaOrderCount}× ${dcaPerOrderUsdc.toFixed(2)}{' '}
+                        {activeDcaFreq.label.toLowerCase()} ·{' '}
+                        <span className="font-semibold">{clean.rawSymbol}</span>
                       </>
                     ) : (
                       <>
-                        Your {tradeSide === 'buy' ? 'buy' : 'sell'} order for{' '}
-                        <span className="font-semibold">
-                          {clean.displayName} ({clean.rawSymbol})
-                        </span>{' '}
-                        landed on Solana via Jupiter.
+                        {tradeSide === 'buy' ? 'Bought' : 'Sold'}{' '}
+                        <span className="font-semibold">{clean.rawSymbol}</span>
                       </>
                     )}
                   </div>
@@ -1697,7 +1693,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                     rel="noopener noreferrer"
                     className="te-btn-outline flex-1 py-2.5 px-4 text-[13px] font-semibold inline-flex items-center justify-center gap-1.5"
                   >
-                    <span>View Transaction on Solscan</span>
+                    <span>View on Solscan</span>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                   <button
@@ -1716,10 +1712,10 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                     <span className="text-[#7C8391]">Mode</span>
                     <span className="font-bold uppercase text-[#F5F5F7]">
                       {tradeSide === 'dca'
-                        ? 'Recurring DCA (USDC → RWA)'
+                        ? `Auto-Buy (USDC → ${clean.displaySymbol})`
                         : tradeSide === 'buy'
-                          ? 'Buy (USDC → RWA)'
-                          : 'Sell (RWA → USDC)'}
+                          ? `Buy (USDC → ${clean.displaySymbol})`
+                          : `Sell (${clean.displaySymbol} → USDC)`}
                     </span>
                   </div>
                   <div className="py-3 flex items-center justify-between">
@@ -1752,7 +1748,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                       </div>
                       <div className="py-3 flex items-center justify-between">
                         <span className="text-[#7C8391]">Per cycle</span>
-                        <span className="font-pixel text-[15px] font-bold text-[#FF4F00]">
+                        <span className="font-pixel text-[15px] font-bold text-[#FF7A00]">
                           ${dcaPerOrderUsdc.toFixed(2)} USDC / {activeDcaFreq.unit}
                         </span>
                       </div>
@@ -1760,7 +1756,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                   ) : (
                     <div className="py-3 flex items-center justify-between gap-2">
                       <span className="text-[#7C8391] inline-flex items-center gap-1.5">
-                        <span>{swapQuote ? 'Live Jupiter quote' : 'Estimated output'}</span>
+                        <span>{swapQuote ? 'You get' : 'Estimated'}</span>
                         <button
                           type="button"
                           onClick={() => void fetchSwapQuote()}
@@ -1771,7 +1767,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                           <RefreshCw className={`w-3 h-3 ${quoteLoading ? 'animate-spin' : ''}`} />
                         </button>
                       </span>
-                      <span className="font-pixel text-[16px] font-bold text-[#FF4F00]">
+                      <span className="font-pixel text-[16px] font-bold text-[#FF7A00]">
                         {quoteLoading ? (
                           <span className="inline-flex items-center gap-1.5 text-[13px] text-[#A1A7B3] font-sans">
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1791,7 +1787,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                   )}
                   {swapQuote && (
                     <div className="py-3 flex items-center justify-between text-[12.5px]">
-                      <span className="text-[#7C8391]">Route &amp; impact</span>
+                      <span className="text-[#7C8391]">Route</span>
                       <span className="text-[#A1A7B3]">
                         {swapQuote.routeLabels.length > 0
                           ? swapQuote.routeLabels.join(' → ')
@@ -1804,7 +1800,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                     </div>
                   )}
                   <div className="pt-3 flex items-center justify-between">
-                    <span className="text-[#7C8391]">Solana mint</span>
+                    <span className="text-[#7C8391]">Token address</span>
                     <button
                       type="button"
                       onClick={() => void handleCopyMint()}
@@ -1821,7 +1817,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                 </div>
 
                 {swapError && (
-                  <div className="px-3.5 py-2.5 border border-[#FF453A]/40 bg-[#FF453A]/10 text-[12.5px] text-[#FF453A]">
+                  <div className="px-3.5 py-2.5 border border-[#FF3B5C]/40 bg-[#FF3B5C]/10 text-[12.5px] text-[#FF3B5C]">
                     {swapError}
                   </div>
                 )}
@@ -1830,17 +1826,10 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                   <div className="px-3.5 py-2.5 border border-[#F5B800]/40 bg-[#F5B800]/10 flex items-start gap-2 text-[12.5px] text-[#F5B800]">
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>
-                      Pool liquidity is {formatCompactUsd(asset.dex_liquidity_usd)}. Verify price impact before signing.
+                      Low liquidity ({formatCompactUsd(asset.dex_liquidity_usd)}). Check price impact.
                     </span>
                   </div>
                 )}
-
-                <div className="flex items-start gap-2 text-[12px] text-[#A1A7B3] leading-relaxed">
-                  <ShieldCheck className="w-4 h-4 text-[#00DC82] shrink-0 mt-0.5" />
-                  <span>
-                    Ravee charges 0% fee. Non-custodial execution via Jupiter Swap V2 with managed Solana transaction landing.
-                  </span>
-                </div>
 
                 <div className="flex items-center gap-2.5 pt-1">
                   <button
@@ -1859,12 +1848,12 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                     {swapExecuting ? (
                       <>
                         <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Signing &amp; Executing...</span>
+                        <span>Confirming...</span>
                       </>
                     ) : !connected ? (
-                      <span>{tradeSide === 'dca' ? 'Connect Wallet to DCA' : 'Connect Wallet to Swap'}</span>
+                      <span>Connect wallet</span>
                     ) : (
-                      <span>{tradeSide === 'dca' ? 'Sign & Start DCA' : 'Sign & Execute Swap'}</span>
+                      <span>{tradeSide === 'dca' ? 'Confirm Auto-Buy' : 'Confirm Swap'}</span>
                     )}
                   </button>
                 </div>
@@ -1876,7 +1865,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-[12px] text-[#7C8391] hover:text-[#F5F5F7] transition-colors"
                   >
-                    <span>Or open on jup.ag</span>
+                    <span>Trade on jup.ag</span>
                     <ArrowUpRight className="w-3 h-3" />
                   </a>
                 </div>

@@ -48,7 +48,7 @@ const TOKEN_PROGRAM_ID = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ
 const TOKEN_2022_PROGRAM_ID = new PublicKey('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb');
 
 const CATEGORY_COLORS: Record<RwaCategory, string> = {
-  stocks: '#FF4F00',
+  stocks: '#FF7A00',
   etfs: '#F5F2EB',
   treasuries: '#00DC82',
   commodities: '#F5B800',
@@ -65,17 +65,20 @@ async function fetchSolanaSplBalances(
   ownerAddress: string
 ): Promise<Map<string, number>> {
   const owner = new PublicKey(ownerAddress);
-  const [legacyAccounts, token2022Accounts] = await Promise.all([
-    connection
-      .getParsedTokenAccountsByOwner(owner, { programId: TOKEN_PROGRAM_ID })
-      .catch(() => ({ value: [] })),
-    connection
-      .getParsedTokenAccountsByOwner(owner, { programId: TOKEN_2022_PROGRAM_ID })
-      .catch(() => ({ value: [] })),
+  const [legacyRes, token2022Res] = await Promise.allSettled([
+    connection.getParsedTokenAccountsByOwner(owner, { programId: TOKEN_PROGRAM_ID }),
+    connection.getParsedTokenAccountsByOwner(owner, { programId: TOKEN_2022_PROGRAM_ID }),
   ]);
 
+  if (legacyRes.status === 'rejected' && token2022Res.status === 'rejected') {
+    throw new Error('Could not reach Solana RPC to load wallet balances.');
+  }
+
+  const legacyAccounts = legacyRes.status === 'fulfilled' ? legacyRes.value.value : [];
+  const token2022Accounts = token2022Res.status === 'fulfilled' ? token2022Res.value.value : [];
+
   const balances = new Map<string, number>();
-  for (const acc of [...legacyAccounts.value, ...token2022Accounts.value]) {
+  for (const acc of [...legacyAccounts, ...token2022Accounts]) {
     const info = acc.account.data?.parsed?.info;
     const mint = info?.mint as string | undefined;
     const uiAmount = Number(info?.tokenAmount?.uiAmount ?? 0);
@@ -136,13 +139,14 @@ export function PortfolioView() {
   const { data: allAssets = [], isLoading: assetsLoading } = useQuery({
     queryKey: ['ravee-assets', 'all'],
     queryFn: () => fetchAssets({ limit: 300 }),
-    staleTime: 60_000,
+    staleTime: 120_000,
   });
 
   const {
     data: onchainBalances,
     isLoading: balancesLoading,
     isError: balancesError,
+    refetch: refetchBalances,
   } = useQuery({
     queryKey: ['ravee-spl-balances', activeAddress],
     queryFn: () => fetchSolanaSplBalances(connection, activeAddress!),
@@ -175,7 +179,7 @@ export function PortfolioView() {
         order: orderKey,
       });
       if (!res.transaction || !res.requestId) {
-        throw new Error(res.error ?? 'Unable to build cancel transaction.');
+        throw new Error(res.error ?? 'Could not prepare cancel request.');
       }
       const tx = VersionedTransaction.deserialize(base64ToBytes(res.transaction));
       const signed = await signTransaction(tx);
@@ -184,11 +188,11 @@ export function PortfolioView() {
         requestId: res.requestId,
       });
       if (exec.status !== 'Success') {
-        throw new Error(exec.error ?? 'Cancel transaction failed.');
+        throw new Error(exec.error ?? 'Could not cancel right now.');
       }
       void queryClient.invalidateQueries({ queryKey: ['ravee-dca-orders', activeAddress] });
     } catch (err) {
-      setDcaCancelError(err instanceof Error ? err.message : 'Failed to cancel DCA order.');
+      setDcaCancelError(err instanceof Error ? err.message : 'Could not cancel recurring buy.');
     } finally {
       setCancellingOrderKey(null);
     }
@@ -256,7 +260,9 @@ export function PortfolioView() {
 
   const dollarChange24h = useMemo(() => {
     if (totalValue <= 0) return 0;
-    const prevValue = totalValue / (1 + weightedChange24h / 100);
+    const denom = 1 + weightedChange24h / 100;
+    if (!Number.isFinite(denom) || denom <= 0.0001) return 0;
+    const prevValue = totalValue / denom;
     return totalValue - prevValue;
   }, [totalValue, weightedChange24h]);
 
@@ -363,35 +369,31 @@ export function PortfolioView() {
       {/* Header Strip */}
       <div className="border-b border-white/[0.11] bg-[#0B0C0E] px-5 sm:px-8 py-6 sm:py-7 flex flex-col md:flex-row md:items-end justify-between gap-5">
         <div>
-          <div className="flex items-center gap-2.5 flex-wrap mb-2">
-            {showPortfolioView ? (
-              sampleMode ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-[#FF4F00] text-[#060607] text-[12px] font-bold">
-                  Simulated demo · Live market prices
+          {showPortfolioView && (
+            <div className="flex items-center gap-2.5 flex-wrap mb-2">
+              {sampleMode ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-[#FF7A00] text-[#060607] text-[12px] font-bold">
+                  Demo · Live prices
                 </span>
               ) : watchAddress ? (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 border border-[#F5B800]/45 bg-[#F5B800]/10 text-[#F5B800] text-[12px] font-semibold tabular-nums">
                   <Eye className="w-3.5 h-3.5" />
-                  Watch-only · {shortAddress(watchAddress, 5)}
+                  Viewing · {shortAddress(watchAddress, 5)}
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 border border-[#00DC82]/40 bg-[#00DC82]/10 text-[#00DC82] text-[12px] font-semibold tabular-nums">
                   <span className="w-2 h-2 rounded-full bg-[#00DC82]" />
-                  Live Solana wallet · {shortAddress(activeAddress!, 5)}
+                  Connected · {shortAddress(activeAddress!, 5)}
                 </span>
-              )
-            ) : (
-              <span className="text-[12.5px] font-semibold text-[#FF4F00]">
-                Solana RWA Portfolio
-              </span>
-            )}
-          </div>
+              )}
+            </div>
+          )}
 
           <h1 className="font-pixel text-[36px] sm:text-[50px] font-bold tracking-[-0.03em] leading-none text-[#F5F5F7]">
-            {showPortfolioView ? formatPrice(displayedHeroValue) : 'Your portfolio'}
+            {showPortfolioView ? formatPrice(displayedHeroValue) : 'Portfolio'}
           </h1>
 
-          {showPortfolioView ? (
+          {showPortfolioView && (
             <div className="mt-3 flex items-center gap-3 flex-wrap text-[14.5px] tabular-nums">
               {portfolioScrub ? (
                 <span className="text-[#A1A7B3]">
@@ -408,7 +410,7 @@ export function PortfolioView() {
               ) : totalValue > 0 ? (
                 <span
                   className={`font-semibold inline-flex items-center gap-1 ${
-                    weightedChange24h >= 0 ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                    weightedChange24h >= 0 ? 'text-[#00DC82]' : 'text-[#FF3B5C]'
                   }`}
                 >
                   <span aria-hidden="true" className="text-[9px]">
@@ -418,13 +420,9 @@ export function PortfolioView() {
                   {formatPrice(Math.abs(dollarChange24h))} ({formatPercent(weightedChange24h)}) today
                 </span>
               ) : (
-                <span className="text-[#7C8391]">No RWA balances detected yet</span>
+                <span className="text-[#7C8391]">No holdings yet</span>
               )}
             </div>
-          ) : (
-            <p className="mt-2.5 text-[15px] text-[#A1A7B3] max-w-[54ch]">
-              Track your tokenized US stocks, ETFs, treasuries, and gold on Solana in real time.
-            </p>
           )}
         </div>
 
@@ -435,13 +433,13 @@ export function PortfolioView() {
               onClick={() =>
                 openCopilot({
                   initialPrompt:
-                    'Analyze my portfolio allocation across Solana RWAs — highlight concentration risks, liquidity depth, and any better-priced issuers.',
+                    'Review my portfolio. Point out concentration risk, low liquidity, or cheaper issuers.',
                 })
               }
               className="te-btn-outline inline-flex items-center gap-2 px-4 py-2 text-[13px] font-semibold cursor-pointer"
             >
-              <Terminal className="w-3.5 h-3.5 text-[#FF4F00]" />
-              <span>Analyze with Copilot</span>
+              <Terminal className="w-3.5 h-3.5 text-[#FF7A00]" />
+              <span>Ask Ravee</span>
             </button>
           )}
 
@@ -476,25 +474,9 @@ export function PortfolioView() {
       {!showPortfolioView ? (
         <div className="grid grid-cols-1 lg:grid-cols-12">
           <div className="lg:col-span-7 p-6 sm:p-10 bg-[#060607]">
-            {/* Custom Geometric Hardware Illustration */}
-            <div className="mb-6 inline-flex items-center gap-3 p-3 border border-dashed border-white/[0.2] bg-[#08090B]">
-              <svg width="42" height="32" viewBox="0 0 42 32" fill="none" aria-hidden="true">
-                <rect x="2" y="4" width="38" height="24" stroke="#F5F5F7" strokeWidth="1.5" />
-                <rect x="27" y="12" width="13" height="8" fill="#FF4F00" />
-                <circle cx="32" cy="16" r="1.5" fill="#060607" />
-                <path d="M8 20L14 14L18 17L23 11" stroke="#00DC82" strokeWidth="1.6" />
-              </svg>
-              <div className="text-[12.5px] text-[#A1A7B3]">
-                Non-custodial Solana SPL &amp; Token-2022 balance reader
-              </div>
-            </div>
-
-            <h2 className="text-[24px] sm:text-[28px] font-semibold tracking-[-0.02em] text-[#F5F5F7] mb-3 leading-snug">
-              Connect your Solana wallet to track your RWA holdings.
+            <h2 className="text-[22px] sm:text-[26px] font-semibold tracking-[-0.02em] text-[#F5F5F7] mb-6 leading-snug">
+              Connect your wallet
             </h2>
-            <p className="text-[15px] text-[#A1A7B3] leading-relaxed mb-8 max-w-[52ch]">
-              Ravee reads your on-chain token accounts directly from Solana and values every position using live CoinGecko market feeds.
-            </p>
 
             <div className="flex flex-wrap items-center gap-4 mb-10">
               <button
@@ -510,8 +492,8 @@ export function PortfolioView() {
                 onClick={() => setSampleMode(true)}
                 className="te-btn-outline inline-flex items-center gap-2 px-5 py-3.5 text-[14.5px] font-semibold cursor-pointer"
               >
-                Explore demo portfolio
-                <ArrowUpRight className="w-4 h-4 text-[#FF4F00]" />
+                Try demo portfolio
+                <ArrowUpRight className="w-4 h-4 text-[#FF7A00]" />
               </button>
             </div>
 
@@ -523,7 +505,7 @@ export function PortfolioView() {
                 htmlFor="watch-wallet-input"
                 className="block text-[13px] font-medium text-[#A1A7B3] mb-3"
               >
-                Or inspect any Solana wallet address (watch-only)
+                Watch an address
               </label>
               <div className="flex flex-col sm:flex-row gap-2 sm:gap-0">
                 <div className="relative flex-1">
@@ -544,11 +526,11 @@ export function PortfolioView() {
                   type="submit"
                   className="te-btn-white min-h-[46px] px-6 py-3 text-[14px] font-bold cursor-pointer"
                 >
-                  Inspect
+                  View
                 </button>
               </div>
               {watchError && (
-                <p className="mt-2 text-[13px] text-[#FF4F00]">{watchError}</p>
+                <p className="mt-2 text-[13px] text-[#FF7A00]">{watchError}</p>
               )}
             </form>
           </div>
@@ -557,7 +539,7 @@ export function PortfolioView() {
           <div className="lg:col-span-5 border-t lg:border-t-0 lg:border-l border-white/[0.11] bg-[#060607]">
             <div className="px-6 py-4 te-panel-header flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Star className="w-4 h-4 fill-[#FF4F00] text-[#FF4F00]" />
+                <Star className="w-4 h-4 fill-[#FF7A00] text-[#FF7A00]" />
                 <h2 className="font-pixel text-[14px] font-bold text-[#F5F5F7]">
                   Your watchlist
                 </h2>
@@ -572,7 +554,7 @@ export function PortfolioView() {
                 <HardwareEmptyState
                   variant="watchlist"
                   title="No watched assets yet"
-                  description="Star assets from Markets or Search to monitor them alongside your wallet."
+                  description="Star any asset to watch it here."
                   action={
                     <Link
                       href="/"
@@ -600,7 +582,7 @@ export function PortfolioView() {
                           size={30}
                         />
                         <div className="min-w-0">
-                          <div className="text-[14.5px] font-semibold text-[#F5F5F7] group-hover:text-[#FF4F00] transition-colors truncate">
+                          <div className="text-[14.5px] font-semibold text-[#F5F5F7] group-hover:text-[#FF7A00] transition-colors truncate">
                             {clean.displayName}
                           </div>
                           <div className="text-[12px] text-[#7C8391] truncate">
@@ -624,7 +606,7 @@ export function PortfolioView() {
                           </div>
                           <div
                             className={`text-[12px] font-semibold ${
-                              up ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                              up ? 'text-[#00DC82]' : 'text-[#FF3B5C]'
                             }`}
                           >
                             {formatPercent(a.price_change_24h)}
@@ -647,11 +629,8 @@ export function PortfolioView() {
               <div className="lg:col-span-8 p-5 sm:p-8 bg-[#060607]">
                 <div className="flex items-center justify-between gap-2 mb-4">
                   <h2 className="font-pixel text-[14px] font-bold text-[#F5F5F7]">
-                    7-day portfolio performance
+                    7-day performance
                   </h2>
-                  <span className="text-[12px] text-[#7C8391]">
-                    Estimated from live asset history
-                  </span>
                 </div>
 
                 <ScrubbablePriceChart
@@ -662,10 +641,6 @@ export function PortfolioView() {
                   showRangeBar={false}
                   heightClass="h-[200px] sm:h-[235px]"
                 />
-
-                <p className="mt-3 text-[12px] text-[#7C8391]">
-                  Estimated 7-day curve derived from current token balances and live 7-day price series.
-                </p>
               </div>
 
               {/* Right 4 cols: KPIs & Interactive Category Allocation */}
@@ -689,7 +664,7 @@ export function PortfolioView() {
                           className={`text-[12.5px] font-semibold tabular-nums ${
                             (bestPerformer.asset.price_change_24h ?? 0) >= 0
                               ? 'text-[#00DC82]'
-                              : 'text-[#FF453A]'
+                              : 'text-[#FF3B5C]'
                           }`}
                         >
                           {formatPercent(bestPerformer.asset.price_change_24h)}
@@ -711,7 +686,7 @@ export function PortfolioView() {
                       <button
                         type="button"
                         onClick={() => setCategoryFilter('all')}
-                        className="text-[12px] font-semibold text-[#FF4F00] hover:underline cursor-pointer"
+                        className="text-[12px] font-semibold text-[#FF7A00] hover:underline cursor-pointer"
                       >
                         Show all
                       </button>
@@ -753,7 +728,7 @@ export function PortfolioView() {
                           }
                           className={`w-full px-3 py-2 flex items-center justify-between text-[13px] border transition-colors cursor-pointer ${
                             active
-                              ? 'border-[#FF4F00] bg-[#111317]'
+                              ? 'border-[#FF7A00] bg-[#111317]'
                               : 'border-white/[0.08] bg-[#0B0C0E] hover:border-white/25'
                           }`}
                         >
@@ -791,7 +766,7 @@ export function PortfolioView() {
                   Holdings
                 </h2>
                 {categoryFilter !== 'all' && (
-                  <span className="px-2 py-0.5 bg-[#FF4F00]/15 border border-[#FF4F00]/40 text-[#FF4F00] text-[12px] font-semibold">
+                  <span className="px-2 py-0.5 bg-[#FF7A00]/15 border border-[#FF7A00]/40 text-[#FF7A00] text-[12px] font-semibold">
                     {CATEGORY_META[categoryFilter].label}
                   </span>
                 )}
@@ -838,23 +813,30 @@ export function PortfolioView() {
             ) : balancesError ? (
               <HardwareEmptyState
                 variant="wallet"
-                title="Unable to reach Solana RPC"
-                description="Solana token accounts could not be loaded right now. Try again shortly or explore the live demo portfolio."
+                title="Could not load wallet"
                 action={
-                  <button
-                    type="button"
-                    onClick={() => setSampleMode(true)}
-                    className="te-btn-orange px-5 py-2.5 text-[13px] font-bold cursor-pointer"
-                  >
-                    Try demo portfolio
-                  </button>
+                  <div className="flex flex-wrap items-center justify-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => void refetchBalances()}
+                      className="te-btn-orange px-5 py-2.5 text-[13px] font-bold cursor-pointer"
+                    >
+                      Try again
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSampleMode(true)}
+                      className="te-btn-outline px-4 py-2.5 text-[13px] font-semibold cursor-pointer"
+                    >
+                      Try demo portfolio
+                    </button>
+                  </div>
                 }
               />
             ) : holdings.length === 0 ? (
               <HardwareEmptyState
                 variant="wallet"
-                title="No Solana RWA tokens in this wallet"
-                description="Browse live US stocks, ETFs, treasuries, and gold on Ravee or inspect the simulated demo portfolio."
+                title="No holdings in this wallet"
                 action={
                   <div className="flex flex-wrap items-center justify-center gap-3">
                     <Link
@@ -913,7 +895,7 @@ export function PortfolioView() {
                                   size={34}
                                 />
                                 <div>
-                                  <div className="text-[15px] font-semibold text-[#F5F5F7] group-hover:text-[#FF4F00] transition-colors">
+                                  <div className="text-[15px] font-semibold text-[#F5F5F7] group-hover:text-[#FF7A00] transition-colors">
                                     {clean.displayName}
                                   </div>
                                   <div className="text-[12px] text-[#7C8391]">
@@ -1004,7 +986,7 @@ export function PortfolioView() {
                 <div className="flex items-center gap-2">
                   <Clock className="w-4 h-4 text-[#00DC82]" />
                   <h2 className="font-pixel text-[14px] font-bold text-[#F5F5F7]">
-                    Active DCA plans
+                    Active recurring buys
                   </h2>
                   <span className="text-[12px] text-[#7C8391] tabular-nums">
                     ({activeDcaOrders.length})
@@ -1012,14 +994,14 @@ export function PortfolioView() {
                 </div>
                 <Link
                   href="/baskets"
-                  className="text-[12.5px] font-semibold text-[#FF4F00] hover:underline"
+                  className="text-[12.5px] font-semibold text-[#FF7A00] hover:underline"
                 >
-                  + New DCA
+                  + New recurring buy
                 </Link>
               </div>
 
               {dcaCancelError && (
-                <div className="px-5 sm:px-8 py-2.5 bg-[#FF453A]/10 border-b border-[#FF453A]/35 text-[12.5px] text-[#FF453A]">
+                <div className="px-5 sm:px-8 py-2.5 bg-[#FF3B5C]/10 border-b border-[#FF3B5C]/35 text-[12.5px] text-[#FF3B5C]">
                   {dcaCancelError}
                 </div>
               )}
@@ -1055,7 +1037,7 @@ export function PortfolioView() {
                             <div className="text-[12px] text-[#7C8391] tabular-nums">
                               ${ord.inAmountPerCycleUi.toFixed(2)} USDC every{' '}
                               {formatDcaInterval(ord.cycleFrequencySeconds)} ·{' '}
-                              {ord.completedOrders}/{ord.totalOrders} filled
+                              {ord.completedOrders}/{ord.totalOrders} done
                             </div>
                           </div>
                         </div>
@@ -1078,7 +1060,7 @@ export function PortfolioView() {
                               type="button"
                               disabled={cancelling}
                               onClick={() => void handleCancelDca(ord.orderKey)}
-                              className="te-btn-outline px-3 py-1.5 text-[12px] font-semibold text-[#FF453A] border-[#FF453A]/35 hover:border-[#FF453A] cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+                              className="te-btn-outline px-3 py-1.5 text-[12px] font-semibold text-[#FF3B5C] border-[#FF3B5C]/35 hover:border-[#FF3B5C] cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
                             >
                               {cancelling ? (
                                 <>
@@ -1104,15 +1086,15 @@ export function PortfolioView() {
             <section>
               <div className="px-5 sm:px-8 py-4 te-panel-header flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <Star className="w-4 h-4 fill-[#FF4F00] text-[#FF4F00]" />
+                  <Star className="w-4 h-4 fill-[#FF7A00] text-[#FF7A00]" />
                   <h2 className="font-pixel text-[14px] font-bold text-[#F5F5F7]">
-                    Saved watchlist
+                    Your watchlist
                   </h2>
                 </div>
                 <button
                   type="button"
                   onClick={openCommandPalette}
-                  className="text-[12.5px] font-semibold text-[#FF4F00] hover:underline cursor-pointer"
+                  className="text-[12.5px] font-semibold text-[#FF7A00] hover:underline cursor-pointer"
                 >
                   + Add asset
                 </button>
@@ -1149,7 +1131,7 @@ export function PortfolioView() {
                         </div>
                         <div
                           className={`text-[12px] font-semibold ${
-                            up ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                            up ? 'text-[#00DC82]' : 'text-[#FF3B5C]'
                           }`}
                         >
                           {formatPercent(a.price_change_24h)}

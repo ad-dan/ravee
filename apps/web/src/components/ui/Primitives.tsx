@@ -1,8 +1,46 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { RwaCategory } from '@ravee/shared';
 import { formatPercent } from '@/lib/format';
+
+/**
+ * Displays a formatted price and flashes green or crimson briefly when the live
+ * numeric value changes on refresh (never flashes on initial mount).
+ */
+export function PriceFlash({
+  value,
+  formatted,
+  className = '',
+}: {
+  value: number | null | undefined;
+  formatted: string;
+  className?: string;
+}) {
+  const prevRef = useRef<number | null>(null);
+  const [flash, setFlash] = useState<'up' | 'down' | null>(null);
+
+  useEffect(() => {
+    if (value === null || value === undefined || !Number.isFinite(value)) return;
+    const prev = prevRef.current;
+    prevRef.current = value;
+
+    if (prev !== null && prev !== value) {
+      setFlash(value > prev ? 'up' : 'down');
+      const timer = setTimeout(() => setFlash(null), 540);
+      return () => clearTimeout(timer);
+    }
+  }, [value]);
+
+  const flashCls =
+    flash === 'up' ? 'te-tick-up' : flash === 'down' ? 'te-tick-down' : '';
+
+  return (
+    <span className={`inline-block rounded-[1px] transition-colors ${flashCls} ${className}`}>
+      {formatted}
+    </span>
+  );
+}
 
 export function CategoryIcon({
   category,
@@ -90,7 +128,7 @@ export function ChangePill({
       className={`inline-flex items-center justify-center gap-1 font-semibold tabular-nums border ${sizeCls} ${
         up
           ? 'bg-[#00DC82]/10 border-[#00DC82]/30 text-[#00DC82]'
-          : 'bg-[#FF453A]/10 border-[#FF453A]/30 text-[#FF453A]'
+          : 'bg-[#FF3B5C]/10 border-[#FF3B5C]/30 text-[#FF3B5C]'
       } ${className}`}
     >
       {showArrow && (
@@ -110,7 +148,7 @@ export function HardwareEmptyState({
   action,
 }: {
   title: string;
-  description: string;
+  description?: string;
   variant?: 'search' | 'watchlist' | 'wallet' | 'signal';
   action?: React.ReactNode;
 }) {
@@ -120,9 +158,9 @@ export function HardwareEmptyState({
         {variant === 'search' && (
           <svg width="44" height="44" viewBox="0 0 44 44" fill="none" aria-hidden="true">
             <rect x="6" y="6" width="32" height="32" stroke="rgba(255,255,255,0.16)" strokeDasharray="2 3" />
-            <circle cx="20" cy="20" r="7" stroke="#FF4F00" strokeWidth="1.8" />
+            <circle cx="20" cy="20" r="7" stroke="#FF7A00" strokeWidth="1.8" />
             <line x1="25.2" y1="25.2" x2="32" y2="32" stroke="#F5F5F7" strokeWidth="2" />
-            <rect x="19" y="19" width="2" height="2" fill="#FF4F00" />
+            <rect x="19" y="19" width="2" height="2" fill="#FF7A00" />
           </svg>
         )}
         {variant === 'watchlist' && (
@@ -130,16 +168,16 @@ export function HardwareEmptyState({
             <rect x="6" y="6" width="32" height="32" stroke="rgba(255,255,255,0.16)" strokeDasharray="2 3" />
             <path
               d="M22 11L25.1 17.6L32.4 18.6L27.1 23.7L28.4 31L22 27.5L15.6 31L16.9 23.7L11.6 18.6L18.9 17.6L22 11Z"
-              stroke="#FF4F00"
+              stroke="#FF7A00"
               strokeWidth="1.6"
-              fill="rgba(255,79,0,0.1)"
+              fill="rgba(255,122,0,0.1)"
             />
           </svg>
         )}
         {variant === 'wallet' && (
           <svg width="44" height="44" viewBox="0 0 44 44" fill="none" aria-hidden="true">
             <rect x="8" y="12" width="28" height="20" stroke="#F5F5F7" strokeWidth="1.6" />
-            <rect x="24" y="19" width="12" height="6" fill="#FF4F00" />
+            <rect x="24" y="19" width="12" height="6" fill="#FF7A00" />
             <rect x="27" y="21" width="2" height="2" fill="#060607" />
             <line x1="12" y1="12" x2="28" y2="8" stroke="rgba(255,255,255,0.3)" strokeWidth="1.4" />
           </svg>
@@ -149,7 +187,7 @@ export function HardwareEmptyState({
             <rect x="6" y="6" width="32" height="32" stroke="rgba(255,255,255,0.16)" strokeDasharray="2 3" />
             <path
               d="M10 23H16L19 15L24 30L28 21H34"
-              stroke="#FF4F00"
+              stroke="#FF7A00"
               strokeWidth="1.8"
               strokeLinecap="square"
             />
@@ -157,7 +195,9 @@ export function HardwareEmptyState({
         )}
       </div>
       <h3 className="text-[16px] font-semibold text-[#F5F5F7] mb-1.5">{title}</h3>
-      <p className="text-[13.5px] text-[#A1A7B3] max-w-[40ch] leading-relaxed">{description}</p>
+      {description && (
+        <p className="text-[13.5px] text-[#A1A7B3] max-w-[40ch] leading-relaxed">{description}</p>
+      )}
       {action && <div className="mt-5">{action}</div>}
     </div>
   );
@@ -180,16 +220,54 @@ export function ModalDialog({
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const pressedOutsideRef = useRef(false);
+  const [renderContent, setRenderContent] = useState(open);
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
 
-    if (open && !dialog.open) {
-      dialog.showModal();
-    } else if (!open && dialog.open) {
-      dialog.close();
+    let cancelled = false;
+
+    if (open) {
+      setRenderContent(true);
+      dialog.removeAttribute('data-closing');
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+      return;
     }
+
+    if (!dialog.open) {
+      setRenderContent(false);
+      return;
+    }
+
+    // Smooth exit animation across all browsers (Chrome, Safari, Firefox)
+    dialog.setAttribute('data-closing', '');
+    const finishClose = () => {
+      if (cancelled) return;
+      dialog.removeAttribute('data-closing');
+      if (dialog.open) dialog.close();
+      setRenderContent(false);
+    };
+
+    const animations = dialog.getAnimations?.({ subtree: false }) ?? [];
+    if (animations.length > 0) {
+      void Promise.race([
+        Promise.allSettled(animations.map((a) => a.finished)),
+        new Promise((r) => setTimeout(r, 200)),
+      ]).then(finishClose);
+    } else {
+      const timer = setTimeout(finishClose, 165);
+      return () => {
+        cancelled = true;
+        clearTimeout(timer);
+      };
+    }
+
+    return () => {
+      cancelled = true;
+    };
   }, [open]);
 
   const isPointerOutside = (e: React.PointerEvent<HTMLDialogElement>, dialog: HTMLDialogElement) => {
@@ -210,8 +288,11 @@ export function ModalDialog({
   return (
     <dialog
       ref={dialogRef}
+      data-variant={variant}
       aria-label={ariaLabel}
-      onClose={onClose}
+      onClose={() => {
+        if (open) onClose();
+      }}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -231,7 +312,7 @@ export function ModalDialog({
       }}
       className={containerCls}
     >
-      {open ? children : null}
+      {renderContent ? children : null}
     </dialog>
   );
 }

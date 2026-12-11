@@ -52,16 +52,21 @@ export function BasketsView() {
   const [builderSaving, setBuilderSaving] = useState(false);
   const [builderError, setBuilderError] = useState<string | null>(null);
 
-  const { data: baskets = [], isLoading: basketsLoading } = useQuery({
+  const {
+    data: baskets = [],
+    isLoading: basketsLoading,
+    isError: basketsError,
+    refetch: refetchBaskets,
+  } = useQuery({
     queryKey: ['ravee-baskets', walletAddress ?? 'anon'],
     queryFn: () => fetchBaskets(walletAddress),
-    staleTime: 60_000,
+    staleTime: 120_000,
   });
 
   const { data: allAssets = [] } = useQuery({
     queryKey: ['ravee-assets', 'all'],
     queryFn: () => fetchAssets({ limit: 300 }),
-    staleTime: 60_000,
+    staleTime: 120_000,
     enabled: builderOpen,
   });
 
@@ -72,7 +77,7 @@ export function BasketsView() {
 
   // Builder helpers
   const builderWeightSum = useMemo(
-    () => builderLegs.reduce((sum, l) => sum + l.weight, 0),
+    () => Math.round(builderLegs.reduce((sum, l) => sum + l.weight, 0) * 10) / 10,
     [builderLegs]
   );
 
@@ -134,11 +139,11 @@ export function BasketsView() {
       return;
     }
     if (builderLegs.length < 2) {
-      setBuilderError('Select at least 2 RWA assets.');
+      setBuilderError('Pick at least 2 assets.');
       return;
     }
     if (Math.abs(builderWeightSum - 100) > 0.5) {
-      setBuilderError(`Weights must total 100% (currently ${builderWeightSum}%).`);
+      setBuilderError(`Weights must add up to 100% (now ${builderWeightSum}%).`);
       return;
     }
 
@@ -179,18 +184,9 @@ export function BasketsView() {
     <div className="w-full pb-20 lg:pb-8">
       {/* Top Discovery Header */}
       <div className="border-b border-white/[0.11] bg-[#0B0C0E] px-5 sm:px-8 py-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <div className="inline-flex items-center gap-2 text-[12px] font-semibold uppercase tracking-wider text-[#FF4F00] mb-1.5">
-            <Layers className="w-3.5 h-3.5" />
-            <span>Solana RWA Baskets</span>
-          </div>
-          <h1 className="font-pixel text-[26px] sm:text-[34px] font-bold tracking-[-0.02em] leading-none text-[#F5F5F7]">
-            Discover Baskets
-          </h1>
-          <p className="text-[13.5px] text-[#A1A7B3] mt-2 max-w-[58ch]">
-            Curated real-world themes and custom portfolios on Solana. Select any basket to view its chart, composition, and one-click buy or DCA.
-          </p>
-        </div>
+        <h1 className="font-pixel text-[26px] sm:text-[34px] font-bold tracking-[-0.02em] leading-none text-[#F5F5F7]">
+          Baskets
+        </h1>
 
         <div className="flex items-center gap-2.5 shrink-0">
           <div className="inline-flex border border-white/[0.14] divide-x divide-white/[0.14]">
@@ -237,15 +233,24 @@ export function BasketsView() {
             </div>
           ))}
         </div>
+      ) : basketsError ? (
+        <HardwareEmptyState
+          variant="signal"
+          title="Could not load baskets"
+          action={
+            <button
+              type="button"
+              onClick={() => void refetchBaskets()}
+              className="te-btn-orange px-5 py-2.5 text-[13.5px] font-bold cursor-pointer"
+            >
+              Try again
+            </button>
+          }
+        />
       ) : filteredBaskets.length === 0 ? (
         <HardwareEmptyState
           variant="watchlist"
           title={filter === 'custom' ? 'No custom baskets yet' : 'No baskets available'}
-          description={
-            filter === 'custom'
-              ? 'Build a custom weighted basket of tokenized stocks, ETFs, treasuries, and gold.'
-              : 'Waiting for live Solana RWA market data to load.'
-          }
           action={
             <button
               type="button"
@@ -278,7 +283,7 @@ export function BasketsView() {
                         className={`px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider border ${
                           basket.kind === 'custom'
                             ? 'border-[#00DC82]/40 bg-[#00DC82]/10 text-[#00DC82]'
-                            : 'border-[#FF4F00]/40 bg-[#FF4F00]/10 text-[#FF4F00]'
+                            : 'border-[#FF7A00]/40 bg-[#FF7A00]/10 text-[#FF7A00]'
                         }`}
                       >
                         {basket.kind === 'custom' ? 'Custom' : 'Curated'}
@@ -288,7 +293,7 @@ export function BasketsView() {
                       </span>
                     </div>
 
-                    <h2 className="font-pixel text-[19px] font-bold text-[#F5F5F7] group-hover:text-[#FF4F00] transition-colors leading-tight truncate">
+                    <h2 className="font-pixel text-[19px] font-bold text-[#F5F5F7] group-hover:text-[#FF7A00] transition-colors leading-tight truncate">
                       {basket.name}
                     </h2>
                     <p className="text-[12.5px] text-[#A1A7B3] mt-1 line-clamp-1">
@@ -308,7 +313,7 @@ export function BasketsView() {
                         }}
                         title="Delete custom basket"
                         aria-label={`Delete ${basket.name}`}
-                        className="p-1 text-[#7C8391] hover:text-[#FF453A] cursor-pointer"
+                        className="p-1 text-[#7C8391] hover:text-[#FF3B5C] cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -336,7 +341,7 @@ export function BasketsView() {
                       7D{' '}
                       <span
                         className={`font-semibold ${
-                          up7d ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                          up7d ? 'text-[#00DC82]' : 'text-[#FF3B5C]'
                         }`}
                       >
                         {basket.change_7d !== null ? formatPercent(basket.change_7d) : '—'}
@@ -344,15 +349,14 @@ export function BasketsView() {
                     </span>
                     <span>·</span>
                     <span>
-                      Min pool{' '}
+                      Min liquidity{' '}
                       <span className="text-[#A1A7B3] font-medium">
                         {formatCompactUsd(basket.min_liquidity_usd)}
                       </span>
                     </span>
                   </div>
 
-                  <span className="inline-flex items-center gap-1 font-semibold text-[#A1A7B3] group-hover:text-[#FF4F00] transition-colors shrink-0">
-                    <span>Open</span>
+                  <span className="inline-flex items-center text-[#A1A7B3] group-hover:text-[#FF7A00] transition-colors shrink-0">
                     <ArrowUpRight className="w-3.5 h-3.5" />
                   </span>
                 </div>
@@ -366,12 +370,12 @@ export function BasketsView() {
       <ModalDialog
         open={builderOpen}
         onClose={() => setBuilderOpen(false)}
-        ariaLabel="Create custom RWA basket"
+        ariaLabel="Create a custom basket"
         maxWidthClass="max-w-[600px]"
       >
         <div className="w-full bg-[#060607] border border-white/[0.22] shadow-[0_24px_64px_rgba(0,0,0,0.85)] overflow-hidden">
-          <div className="px-5 py-4 bg-[#FF4F00] text-[#060607] flex items-center justify-between">
-            <h2 className="font-pixel text-[15px] font-bold">Create Custom RWA Basket</h2>
+          <div className="px-5 py-4 bg-[#FF7A00] text-[#060607] flex items-center justify-between">
+            <h2 className="font-pixel text-[15px] font-bold">New Basket</h2>
             <button
               type="button"
               onClick={() => setBuilderOpen(false)}
@@ -391,13 +395,13 @@ export function BasketsView() {
                   maxLength={64}
                   value={builderName}
                   onChange={(e) => setBuilderName(e.target.value)}
-                  placeholder="e.g. Tech & Gold Barbell"
-                  className="w-full px-3 py-2 bg-[#0B0C0E] border border-white/[0.16] text-[13.5px] text-[#F5F5F7] focus:outline-none focus:border-[#FF4F00]"
+                  placeholder="e.g. Tech & Gold"
+                  className="w-full px-3 py-2 bg-[#0B0C0E] border border-white/[0.16] text-[13.5px] text-[#F5F5F7] focus:outline-none focus:border-[#FF7A00]"
                 />
               </div>
               <div>
                 <label className="block text-[12px] text-[#A1A7B3] mb-1">
-                  Thesis (optional)
+                  Note (optional)
                 </label>
                 <input
                   type="text"
@@ -405,7 +409,7 @@ export function BasketsView() {
                   value={builderDesc}
                   onChange={(e) => setBuilderDesc(e.target.value)}
                   placeholder="e.g. 60% AI leaders + 40% gold"
-                  className="w-full px-3 py-2 bg-[#0B0C0E] border border-white/[0.16] text-[13.5px] text-[#F5F5F7] focus:outline-none focus:border-[#FF4F00]"
+                  className="w-full px-3 py-2 bg-[#0B0C0E] border border-white/[0.16] text-[13.5px] text-[#F5F5F7] focus:outline-none focus:border-[#FF7A00]"
                 />
               </div>
             </div>
@@ -414,16 +418,16 @@ export function BasketsView() {
             <div className="border border-white/[0.12] bg-[#08090B]">
               <div className="px-3.5 py-2.5 border-b border-white/[0.1] flex items-center justify-between">
                 <span className="text-[12px] font-semibold text-[#F5F5F7]">
-                  Constituents ({builderLegs.length}/8)
+                  Assets ({builderLegs.length}/8)
                 </span>
                 <div className="flex items-center gap-3">
                   {builderLegs.length >= 2 && (
                     <button
                       type="button"
                       onClick={equalWeightBuilder}
-                      className="text-[11.5px] font-semibold text-[#FF4F00] hover:underline cursor-pointer"
+                      className="text-[11.5px] font-semibold text-[#FF7A00] hover:underline cursor-pointer"
                     >
-                      Equal weight
+                      Split evenly
                     </button>
                   )}
                   <span
@@ -440,7 +444,7 @@ export function BasketsView() {
 
               {builderLegs.length === 0 ? (
                 <div className="px-4 py-6 text-center text-[12.5px] text-[#7C8391]">
-                  Pick 2–8 Solana RWAs below to build your basket.
+                  Pick 2–8 assets.
                 </div>
               ) : (
                 <div className="divide-y divide-white/[0.08]">
@@ -475,19 +479,19 @@ export function BasketsView() {
                             max={99}
                             value={leg.weight}
                             onChange={(e) => {
-                              const val = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+                              const val = Math.max(1, Math.min(99, Math.round(Number(e.target.value) || 1)));
                               setBuilderLegs((prev) =>
                                 prev.map((item, i) => (i === idx ? { ...item, weight: val } : item))
                               );
                             }}
-                            className="w-16 px-2 py-1 bg-[#0B0C0E] border border-white/[0.16] text-right text-[13px] font-semibold tabular-nums text-[#F5F5F7] focus:outline-none focus:border-[#FF4F00]"
+                            className="w-16 px-2 py-1 bg-[#0B0C0E] border border-white/[0.16] text-right text-[13px] font-semibold tabular-nums text-[#F5F5F7] focus:outline-none focus:border-[#FF7A00]"
                           />
                           <span className="text-[12px] text-[#7C8391]">%</span>
                           <button
                             type="button"
                             onClick={() => removeBuilderAsset(leg.asset.coingecko_id)}
                             aria-label={`Remove ${clean.displaySymbol}`}
-                            className="p-1 text-[#7C8391] hover:text-[#FF453A] cursor-pointer"
+                            className="p-1 text-[#7C8391] hover:text-[#FF3B5C] cursor-pointer"
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
@@ -508,7 +512,7 @@ export function BasketsView() {
                   value={builderSearch}
                   onChange={(e) => setBuilderSearch(e.target.value)}
                   placeholder="Search stocks, ETFs, treasuries, gold..."
-                  className="w-full pl-8 pr-3 py-2 bg-[#0B0C0E] border border-white/[0.14] text-[13px] text-[#F5F5F7] focus:outline-none focus:border-[#FF4F00]"
+                  className="w-full pl-8 pr-3 py-2 bg-[#0B0C0E] border border-white/[0.14] text-[13px] text-[#F5F5F7] focus:outline-none focus:border-[#FF7A00]"
                 />
               </div>
 
@@ -538,7 +542,7 @@ export function BasketsView() {
                             </span>
                           </div>
                           <div className="text-[11px] text-[#7C8391] truncate">
-                            {clean.providerShort} · Pool {formatCompactUsd(asset.dex_liquidity_usd)}
+                            {clean.providerShort} · {formatCompactUsd(asset.dex_liquidity_usd)} liquidity
                           </div>
                         </div>
                       </div>
@@ -546,7 +550,7 @@ export function BasketsView() {
                         <span className="text-[12.5px] text-[#A1A7B3]">
                           {formatPrice(asset.price_usd)}
                         </span>
-                        <Plus className="w-3.5 h-3.5 text-[#FF4F00]" />
+                        <Plus className="w-3.5 h-3.5 text-[#FF7A00]" />
                       </div>
                     </button>
                   );
@@ -555,7 +559,7 @@ export function BasketsView() {
             </div>
 
             {builderError && (
-              <div className="px-3.5 py-2.5 border border-[#FF453A]/40 bg-[#FF453A]/10 text-[12.5px] text-[#FF453A]">
+              <div className="px-3.5 py-2.5 border border-[#FF3B5C]/40 bg-[#FF3B5C]/10 text-[12.5px] text-[#FF3B5C]">
                 {builderError}
               </div>
             )}

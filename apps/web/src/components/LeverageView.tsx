@@ -25,6 +25,7 @@ import {
   formatCompactUsd,
   formatPercent,
   formatPrice,
+  sanitizeDecimalInput,
 } from '@/lib/format';
 import { useUI } from './Providers';
 import { AssetAvatar } from './AssetAvatar';
@@ -56,10 +57,15 @@ export function LeverageView() {
     if (hint) setUrlAssetHint(hint.toUpperCase());
   }, []);
 
-  const { data: markets = [], isLoading: marketsLoading } = useQuery({
+  const {
+    data: markets = [],
+    isLoading: marketsLoading,
+    isError: marketsError,
+    refetch: refetchMarkets,
+  } = useQuery({
     queryKey: ['ravee-kamino-markets'],
     queryFn: fetchKaminoMarkets,
-    staleTime: 60_000,
+    staleTime: 120_000,
   });
 
   const { data: positions = [], isLoading: positionsLoading } = useQuery({
@@ -86,11 +92,11 @@ export function LeverageView() {
   const activeMarket: KaminoLeverageMarket | null = useMemo(() => {
     if (markets.length === 0) return null;
     if (selectedId) {
-      const found = markets.find((m) => m.id === selectedId);
-      if (found) return found;
+      const inFiltered = filteredMarkets.find((m) => m.id === selectedId);
+      if (inFiltered) return inFiltered;
     }
     if (urlAssetHint) {
-      const matching = markets
+      const matching = filteredMarkets
         .filter((m) => {
           const clean = getCleanAssetDisplay(m.asset);
           return (
@@ -139,10 +145,12 @@ export function LeverageView() {
     return { totalTvl, lowestApy, highestLev };
   }, [markets]);
 
-  // Simulator math
-  const parsedCollateral = Number(collateralInput.replace(/[^0-9.]/g, ''));
+  // Simulator math (capped at $100M to prevent runaway inputs)
+  const parsedCollateral = Number(collateralInput);
   const collateralUsd =
-    Number.isFinite(parsedCollateral) && parsedCollateral > 0 ? parsedCollateral : 0;
+    Number.isFinite(parsedCollateral) && parsedCollateral > 0
+      ? Math.min(parsedCollateral, 100_000_000)
+      : 0;
 
   const sim = useMemo(() => {
     if (!activeMarket || collateralUsd <= 0) {
@@ -197,28 +205,25 @@ export function LeverageView() {
       {/* Top Header Strip */}
       <div className="border-b border-white/[0.11] bg-[#0B0C0E] px-5 sm:px-8 py-6 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
-          <div className="inline-flex items-center gap-2 text-[12px] font-semibold uppercase tracking-wider text-[#FF4F00] mb-1.5">
+          <div className="inline-flex items-center gap-2 text-[12px] font-semibold uppercase tracking-wider text-[#FF7A00] mb-1.5">
             <Zap className="w-3.5 h-3.5" />
-            <span>Kamino Finance · Solana RWA Credit</span>
+            <span>Kamino</span>
           </div>
           <h1 className="font-pixel text-[26px] sm:text-[34px] font-bold tracking-[-0.02em] leading-none text-[#F5F5F7]">
             Leverage &amp; Borrow
           </h1>
-          <p className="text-[13.5px] text-[#A1A7B3] mt-2 max-w-[62ch]">
-            Compare live Kamino borrow rates across tokenized stocks, ETFs, and gold. Simulate Multiply leverage or borrow stablecoins against your RWAs without selling.
-          </p>
         </div>
 
         {/* Live Telemetry Summary */}
         <div className="grid grid-cols-3 border border-white/[0.14] divide-x divide-white/[0.14] bg-[#060607] tabular-nums shrink-0">
           <div className="px-4 py-2.5">
-            <div className="text-[11px] text-[#7C8391]">Kamino RWA TVL</div>
+            <div className="text-[11px] text-[#7C8391]">Total supplied</div>
             <div className="font-pixel text-[16px] font-bold text-[#F5F5F7] mt-0.5">
               {marketsLoading ? '…' : formatCompactUsd(telemetry.totalTvl)}
             </div>
           </div>
           <div className="px-4 py-2.5">
-            <div className="text-[11px] text-[#7C8391]">Lowest Borrow</div>
+            <div className="text-[11px] text-[#7C8391]">Lowest rate</div>
             <div className="font-pixel text-[16px] font-bold text-[#00DC82] mt-0.5">
               {marketsLoading || telemetry.lowestApy === null
                 ? '…'
@@ -227,7 +232,7 @@ export function LeverageView() {
           </div>
           <div className="px-4 py-2.5">
             <div className="text-[11px] text-[#7C8391]">Max Leverage</div>
-            <div className="font-pixel text-[16px] font-bold text-[#FF4F00] mt-0.5">
+            <div className="font-pixel text-[16px] font-bold text-[#FF7A00] mt-0.5">
               {marketsLoading || telemetry.highestLev === null
                 ? '…'
                 : `${telemetry.highestLev.toFixed(1)}x`}
@@ -247,7 +252,7 @@ export function LeverageView() {
                 <div className="flex items-center gap-2">
                   <Wallet className="w-4 h-4 text-[#00DC82]" />
                   <h2 className="font-pixel text-[14px] font-bold text-[#F5F5F7]">
-                    Your active Kamino positions
+                    Your open positions
                   </h2>
                   <span className="text-[12px] text-[#7C8391] tabular-nums">
                     ({positions.length})
@@ -271,7 +276,7 @@ export function LeverageView() {
                           {pos.collateralSymbol} · {pos.marketName}
                         </div>
                         <div className="text-[12px] text-[#7C8391] tabular-nums mt-0.5">
-                          Collateral {formatPrice(pos.collateralUsd)} · Debt{' '}
+                          Deposited {formatPrice(pos.collateralUsd)} · Borrowed{' '}
                           {formatPrice(pos.debtUsd)} {pos.debtSymbol} · LTV {pos.ltvPct.toFixed(1)}%
                         </div>
                       </div>
@@ -283,10 +288,10 @@ export function LeverageView() {
                                 ? 'border-[#00DC82]/40 bg-[#00DC82]/10 text-[#00DC82]'
                                 : pos.healthFactor >= 1.15
                                   ? 'border-[#F5B800]/40 bg-[#F5B800]/10 text-[#F5B800]'
-                                  : 'border-[#FF453A]/40 bg-[#FF453A]/10 text-[#FF453A]'
+                                  : 'border-[#FF3B5C]/40 bg-[#FF3B5C]/10 text-[#FF3B5C]'
                             }`}
                           >
-                            HF {pos.healthFactor.toFixed(2)}
+                            Health {pos.healthFactor.toFixed(2)}
                           </span>
                         )}
                         <a
@@ -319,7 +324,7 @@ export function LeverageView() {
                       : 'bg-[#0B0C0E] text-[#A1A7B3] hover:text-[#F5F5F7]'
                   }`}
                 >
-                  {cat === 'all' ? 'All RWAs' : CATEGORY_META[cat].label}
+                  {cat === 'all' ? 'All' : CATEGORY_META[cat].label}
                 </button>
               ))}
             </div>
@@ -330,7 +335,7 @@ export function LeverageView() {
                 onClick={() => setMarketFilter('all')}
                 className={`px-2.5 py-1.5 text-[11.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                   marketFilter === 'all'
-                    ? 'bg-[#FF4F00] text-[#060607]'
+                    ? 'bg-[#FF7A00] text-[#060607]'
                     : 'bg-[#0B0C0E] text-[#A1A7B3] hover:text-[#F5F5F7]'
                 }`}
               >
@@ -343,7 +348,7 @@ export function LeverageView() {
                   onClick={() => setMarketFilter(name)}
                   className={`px-2.5 py-1.5 text-[11.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                     marketFilter === name
-                      ? 'bg-[#FF4F00] text-[#060607]'
+                      ? 'bg-[#FF7A00] text-[#060607]'
                       : 'bg-[#0B0C0E] text-[#A1A7B3] hover:text-[#F5F5F7]'
                   }`}
                 >
@@ -360,11 +365,24 @@ export function LeverageView() {
                 <div key={n} className="h-16 ravee-skeleton" />
               ))}
             </div>
+          ) : marketsError ? (
+            <HardwareEmptyState
+              variant="signal"
+              title="Could not load borrow markets"
+              action={
+                <button
+                  type="button"
+                  onClick={() => void refetchMarkets()}
+                  className="te-btn-orange px-4 py-2 text-[13px] font-bold cursor-pointer"
+                >
+                  Try again
+                </button>
+              }
+            />
           ) : filteredMarkets.length === 0 ? (
             <HardwareEmptyState
               variant="search"
-              title="No eligible Kamino RWA markets"
-              description="Try clearing the category or market filter to see all live RWA leverage pairs."
+              title="No matching markets"
               action={
                 <button
                   type="button"
@@ -383,12 +401,12 @@ export function LeverageView() {
               <table className="w-full border-collapse">
                 <thead>
                   <tr className="border-b border-white/[0.11] bg-[#08090B] text-[12px] text-[#7C8391]">
-                    <th className="py-3 px-5 text-left font-medium">RWA &amp; Kamino Market</th>
+                    <th className="py-3 px-5 text-left font-medium">Asset &amp; Market</th>
                     <th className="py-3 px-3 text-right font-medium">Price</th>
                     <th className="py-3 px-3 text-right font-medium">Max Leverage</th>
-                    <th className="py-3 px-3 text-right font-medium">Borrow APY</th>
+                    <th className="py-3 px-3 text-right font-medium">Borrow Rate</th>
                     <th className="py-3 px-5 text-right font-medium hidden sm:table-cell">
-                      Available / TVL
+                      Available
                     </th>
                   </tr>
                 </thead>
@@ -412,7 +430,7 @@ export function LeverageView() {
                           {selected && (
                             <span
                               aria-hidden="true"
-                              className="absolute inset-y-0 left-0 w-[3px] bg-[#FF4F00]"
+                              className="absolute inset-y-0 left-0 w-[3px] bg-[#FF7A00]"
                             />
                           )}
                           <div className="flex items-center gap-3">
@@ -437,7 +455,7 @@ export function LeverageView() {
                                 )}
                               </div>
                               <div className="text-[12px] text-[#7C8391] truncate">
-                                {m.marketName} · Debt {m.debtSymbol}
+                                {m.marketName} · Borrow {m.debtSymbol}
                               </div>
                             </div>
                           </div>
@@ -453,7 +471,7 @@ export function LeverageView() {
                         </td>
 
                         <td className="py-3.5 px-3 text-right tabular-nums">
-                          <div className="font-pixel text-[16px] font-bold text-[#FF4F00]">
+                          <div className="font-pixel text-[16px] font-bold text-[#FF7A00]">
                             {m.maxLeverage.toFixed(2)}x
                           </div>
                           <div className="text-[11.5px] text-[#7C8391]">
@@ -477,7 +495,7 @@ export function LeverageView() {
                             {formatCompactUsd(m.availableBorrowUsd)}
                           </div>
                           <div className="text-[11.5px] text-[#7C8391]">
-                            TVL {formatCompactUsd(m.totalSupplyUsd)}
+                            Total {formatCompactUsd(m.totalSupplyUsd)}
                           </div>
                         </td>
                       </tr>
@@ -506,7 +524,7 @@ export function LeverageView() {
                       onClick={() => setMode('multiply')}
                       className={`px-3.5 py-1.5 text-[13px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                         mode === 'multiply'
-                          ? 'bg-[#FF4F00] text-[#060607]'
+                          ? 'bg-[#FF7A00] text-[#060607]'
                           : 'bg-[#08090B] text-[#A1A7B3] hover:text-[#F5F5F7]'
                       }`}
                     >
@@ -583,8 +601,8 @@ export function LeverageView() {
                     <div className="flex items-center justify-between text-[12px] text-[#7C8391] mb-1.5">
                       <label htmlFor="kamino-collateral-input">
                         {mode === 'multiply'
-                          ? 'Initial equity (USD)'
-                          : `Collateral deposited (${activeMarket.collateralSymbol} USD)`}
+                          ? 'Your deposit (USD)'
+                          : `Deposit (${activeMarket.collateralSymbol} in USD)`}
                       </label>
                       <span className="tabular-nums text-[#A1A7B3]">
                         Max {(activeMarket.maxLtv * 100).toFixed(0)}% LTV
@@ -599,7 +617,7 @@ export function LeverageView() {
                         inputMode="decimal"
                         value={collateralInput}
                         onChange={(e) =>
-                          setCollateralInput(e.target.value.replace(/[^0-9.]/g, ''))
+                          setCollateralInput(sanitizeDecimalInput(e.target.value))
                         }
                         placeholder="0"
                         className="w-full bg-transparent font-pixel text-[30px] font-bold text-[#F5F5F7] focus:outline-none"
@@ -630,7 +648,7 @@ export function LeverageView() {
                       <>
                         <div className="flex items-center justify-between text-[12.5px] tabular-nums">
                           <span className="text-[#7C8391]">Target leverage</span>
-                          <span className="font-pixel text-[18px] font-bold text-[#FF4F00]">
+                          <span className="font-pixel text-[18px] font-bold text-[#FF7A00]">
                             {effectiveLeverage.toFixed(2)}x
                           </span>
                         </div>
@@ -641,10 +659,10 @@ export function LeverageView() {
                           step={0.05}
                           value={effectiveLeverage}
                           onChange={(e) => setLeverageSlider(Number(e.target.value))}
-                          className="w-full accent-[#FF4F00] cursor-pointer"
+                          className="w-full accent-[#FF7A00] cursor-pointer"
                         />
                         <div className="flex items-center justify-between text-[11px] text-[#7C8391] tabular-nums">
-                          <span>1.1x (Safe)</span>
+                          <span>1.1x</span>
                           <span>Max {maxSafeLeverage.toFixed(2)}x</span>
                         </div>
                       </>
@@ -666,7 +684,7 @@ export function LeverageView() {
                           className="w-full accent-[#00DC82] cursor-pointer"
                         />
                         <div className="flex items-center justify-between text-[11px] text-[#7C8391] tabular-nums">
-                          <span>5% (Conservative)</span>
+                          <span>5%</span>
                           <span>Max {maxSafeLtvPct}%</span>
                         </div>
                       </>
@@ -678,7 +696,7 @@ export function LeverageView() {
                     <div className="p-4 bg-[#08090B] border border-white/[0.11] space-y-2.5 text-[12.5px] tabular-nums">
                       <div className="flex items-center justify-between">
                         <span className="text-[#7C8391]">
-                          {mode === 'multiply' ? 'Total RWA exposure' : 'Cash borrowed'}
+                          {mode === 'multiply' ? 'Total position' : 'Cash borrowed'}
                         </span>
                         <span className="text-[#F5F5F7] font-semibold">
                           {mode === 'multiply'
@@ -689,7 +707,7 @@ export function LeverageView() {
 
                       {mode === 'multiply' && (
                         <div className="flex items-center justify-between">
-                          <span className="text-[#7C8391]">Borrowed debt</span>
+                          <span className="text-[#7C8391]">Borrowed</span>
                           <span className="text-[#F5F5F7] font-semibold">
                             {formatPrice(sim.borrowedUsd)} {activeMarket.debtSymbol}
                           </span>
@@ -712,7 +730,7 @@ export function LeverageView() {
                               ? 'text-[#00DC82]'
                               : sim.riskTier === 'caution'
                                 ? 'text-[#F5B800]'
-                                : 'text-[#FF453A]'
+                                : 'text-[#FF3B5C]'
                           }`}
                         >
                           {sim.liquidationPrice !== null
@@ -722,17 +740,17 @@ export function LeverageView() {
                       </div>
 
                       <div className="flex items-center justify-between">
-                        <span className="text-[#7C8391]">Price drop buffer</span>
+                        <span className="text-[#7C8391]">Room before liquidation</span>
                         <span
                           className={`font-semibold ${
                             sim.riskTier === 'healthy'
                               ? 'text-[#00DC82]'
                               : sim.riskTier === 'caution'
                                 ? 'text-[#F5B800]'
-                                : 'text-[#FF453A]'
+                                : 'text-[#FF3B5C]'
                           }`}
                         >
-                          -{sim.dropBufferPct.toFixed(1)}% · HF {sim.healthFactor.toFixed(2)}
+                          -{sim.dropBufferPct.toFixed(1)}% · Health {sim.healthFactor.toFixed(2)}
                         </span>
                       </div>
 
@@ -743,7 +761,7 @@ export function LeverageView() {
                               ? 'bg-[#00DC82]'
                               : sim.riskTier === 'caution'
                                 ? 'bg-[#F5B800]'
-                                : 'bg-[#FF453A]'
+                                : 'bg-[#FF3B5C]'
                           }`}
                           style={{ width: `${Math.min(100, Math.max(8, sim.dropBufferPct * 1.6))}%` }}
                         />
@@ -752,20 +770,13 @@ export function LeverageView() {
                   )}
 
                   {sim && sim.riskTier === 'high' && (
-                    <div className="px-3.5 py-2.5 border border-[#FF453A]/40 bg-[#FF453A]/10 flex items-start gap-2 text-[12px] text-[#FF453A]">
+                    <div className="px-3.5 py-2.5 border border-[#FF3B5C]/40 bg-[#FF3B5C]/10 flex items-start gap-2 text-[12px] text-[#FF3B5C]">
                       <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                       <span>
-                        Tight liquidation buffer (-{sim.dropBufferPct.toFixed(1)}%). Consider lowering leverage to protect against after-hours RWA price swings.
+                        High liquidation risk (-{sim.dropBufferPct.toFixed(1)}% buffer).
                       </span>
                     </div>
                   )}
-
-                  <div className="flex items-start gap-2 text-[12px] text-[#A1A7B3] leading-relaxed">
-                    <ShieldCheck className="w-4 h-4 text-[#00DC82] shrink-0 mt-0.5" />
-                    <span>
-                      Live rates &amp; LTVs sourced directly from Kamino Lend on Solana. Acquire collateral via Jupiter on Ravee, then open your position on Kamino.
-                    </span>
-                  </div>
 
                   {/* Action Buttons */}
                   <div className="space-y-2.5 pt-1">

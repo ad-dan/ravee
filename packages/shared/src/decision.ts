@@ -112,18 +112,18 @@ export function scoreGroupExecution(providers: RwaAsset[]): IssuerExecutionScore
 
     const parts: string[] = [];
     if (verdict === 'preferred') {
-      parts.push('Best Solana liquidity/price balance');
+      parts.push('Best price and liquidity');
     } else if (verdict === 'thin_liquidity') {
-      parts.push('Thin Solana DEX liquidity (<$15K) — higher slippage risk');
+      parts.push('Low liquidity (<$15K). Higher slippage risk.');
     } else {
-      parts.push('Liquid alternative');
+      parts.push('Good liquidity');
     }
 
     if (entry.priceVsMedPct !== null && Math.abs(entry.priceVsMedPct) >= 0.1) {
       parts.push(
         entry.priceVsMedPct < 0
-          ? `${Math.abs(entry.priceVsMedPct).toFixed(2)}% cheaper than peer median`
-          : `${entry.priceVsMedPct.toFixed(2)}% above peer median`
+          ? `${Math.abs(entry.priceVsMedPct).toFixed(2)}% below average`
+          : `${entry.priceVsMedPct.toFixed(2)}% above average`
       );
     }
 

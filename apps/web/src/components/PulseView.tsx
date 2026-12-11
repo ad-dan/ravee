@@ -199,14 +199,14 @@ export function PulseView() {
         <div className="flex items-center gap-3 min-w-0">
           <div className="flex items-center gap-2.5 shrink-0">
             <h1 className="font-pixel text-[20px] font-bold tracking-[-0.02em] text-[#F5F5F7] leading-none">
-              Pulse
+              News
             </h1>
             <span
               className="inline-flex items-center gap-1.5 px-2 py-0.5 border border-white/[0.14] bg-[#0B0C0E] text-[11.5px] font-medium text-[#A1A7B3]"
               title={
                 realtimeLive
-                  ? 'Connected to live signal stream'
-                  : 'Polling latest live signals'
+                  ? 'Live updates connected'
+                  : 'Refreshing live updates'
               }
             >
               <span
@@ -214,7 +214,7 @@ export function PulseView() {
                   realtimeLive ? 'bg-[#00DC82] te-led-pulse' : 'bg-[#F5B800]'
                 }`}
               />
-              {realtimeLive ? 'Realtime' : 'Syncing'}
+              {realtimeLive ? 'Live' : 'Syncing'}
             </span>
             {incomingCount > 0 && (
               <span className="px-1.5 py-0.5 bg-[#00DC82]/15 border border-[#00DC82]/35 text-[#00DC82] text-[11px] font-bold tabular-nums">
@@ -225,7 +225,7 @@ export function PulseView() {
 
           <div
             role="tablist"
-            aria-label="Pulse feed filters"
+            aria-label="News filters"
             className="hidden md:flex items-center gap-1 pl-3 border-l border-white/[0.11]"
           >
             {tabs.map((t) => {
@@ -274,13 +274,13 @@ export function PulseView() {
             onClick={() =>
               openCopilot({
                 initialPrompt:
-                  'Give me a sharp 3-bullet recap of the biggest Solana RWA moves, spreads, and catalysts right now.',
+                  "Give me a quick recap of today's biggest moves and news.",
               })
             }
             className="te-btn-orange h-9 px-3.5 text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Terminal className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Ask Copilot</span>
+            <span className="hidden sm:inline">Ask Ravee</span>
           </button>
         </div>
       </div>
@@ -293,18 +293,18 @@ export function PulseView() {
             onClick={() => setMobileSection('wire')}
             className={`py-2.5 text-[13px] font-semibold cursor-pointer transition-colors ${
               mobileSection === 'wire'
-                ? 'bg-[#111317] text-[#FF4F00]'
+                ? 'bg-[#111317] text-[#FF7A00]'
                 : 'text-[#A1A7B3]'
             }`}
           >
-            Live wire ({wireItems.length})
+            Feed ({wireItems.length})
           </button>
           <button
             type="button"
             onClick={() => setMobileSection('radar')}
             className={`py-2.5 text-[13px] font-semibold cursor-pointer transition-colors ${
               mobileSection === 'radar'
-                ? 'bg-[#111317] text-[#FF4F00]'
+                ? 'bg-[#111317] text-[#FF7A00]'
                 : 'text-[#A1A7B3]'
             }`}
           >
@@ -343,10 +343,10 @@ export function PulseView() {
           {tab === 'all' && latestBrief && (
             <div className="border-b border-white/[0.11] bg-[#0B0C0E] px-4 sm:px-6 py-4">
               <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0 flex-1 border-l-[3px] border-[#FF4F00] pl-3.5">
+                <div className="min-w-0 flex-1 border-l-[3px] border-[#FF7A00] pl-3.5">
                   <div className="flex items-center gap-2 mb-1">
-                    <span className="font-pixel text-[12px] font-bold text-[#FF4F00]">
-                      Desk brief
+                    <span className="font-pixel text-[12px] font-bold text-[#FF7A00]">
+                      Market brief
                     </span>
                     <span className="text-[12px] text-[#7C8391] tabular-nums">
                       · {formatShortTime(latestBrief.created_at)}
@@ -384,12 +384,12 @@ export function PulseView() {
                     onClick={() =>
                       openCopilot({
                         pulseItemId: latestBrief.id,
-                        initialPrompt: 'Expand on this desk brief — what should I watch next?',
+                        initialPrompt: 'Tell me more about this brief and what to watch next.',
                       })
                     }
-                    title="Discuss brief with Copilot"
-                    aria-label="Discuss brief with Copilot"
-                    className="h-8 w-8 te-btn-outline hover:border-[#FF4F00] text-[#FF4F00] flex items-center justify-center cursor-pointer"
+                    title="Ask about this brief"
+                    aria-label="Ask about this brief"
+                    className="h-8 w-8 te-btn-outline hover:border-[#FF7A00] text-[#FF7A00] flex items-center justify-center cursor-pointer"
                   >
                     <Terminal className="w-3.5 h-3.5" />
                   </button>
@@ -414,8 +414,7 @@ export function PulseView() {
           ) : wireItems.length === 0 ? (
             <HardwareEmptyState
               variant="signal"
-              title="No signals in this feed yet"
-              description="Check back shortly or switch back to the full Wire feed."
+              title="Nothing here yet"
               action={
                 tab !== 'all' ? (
                   <button
@@ -423,7 +422,7 @@ export function PulseView() {
                     onClick={() => setTab('all')}
                     className="te-btn-outline px-4 py-2 text-[13px] font-semibold cursor-pointer"
                   >
-                    View all signals
+                    Show all
                   </button>
                 ) : undefined
               }
@@ -459,9 +458,9 @@ export function PulseView() {
 
                 const subtitle =
                   item.kind === 'alert' && primaryAsset && cleanAsset
-                    ? `${primaryAsset.symbol.toUpperCase()} via ${cleanAsset.providerShort} · ${formatCompactUsd(
+                    ? `${primaryAsset.symbol.toUpperCase()} · ${cleanAsset.providerShort} · ${formatCompactUsd(
                         primaryAsset.dex_liquidity_usd
-                      )} DEX depth · ${formatCompactUsd(primaryAsset.volume_24h)} 24h vol`
+                      )} liquidity · ${formatCompactUsd(primaryAsset.volume_24h)} 24h vol`
                     : item.kind === 'news'
                       ? `${newsSource ? `${newsSource} · ` : ''}${item.summary}`
                       : item.summary;
@@ -485,7 +484,7 @@ export function PulseView() {
                             size={36}
                           />
                         ) : item.kind === 'spread' ? (
-                          <div className="w-[36px] h-[36px] bg-[#FF4F00] text-[#060607] flex flex-col items-center justify-center leading-none">
+                          <div className="w-[36px] h-[36px] bg-[#FF7A00] text-[#060607] flex flex-col items-center justify-center leading-none">
                             <Zap className="w-3.5 h-3.5" />
                             {spreadPct !== null && (
                               <span className="text-[10px] font-bold mt-0.5 tabular-nums">
@@ -499,7 +498,7 @@ export function PulseView() {
                             {sentiment && sentiment !== 'neutral' && (
                               <span
                                 className={`absolute -top-1 -right-1 w-2.5 h-2.5 ${
-                                  sentiment === 'bullish' ? 'bg-[#00DC82]' : 'bg-[#FF453A]'
+                                  sentiment === 'bullish' ? 'bg-[#00DC82]' : 'bg-[#FF3B5C]'
                                 }`}
                               />
                             )}
@@ -515,16 +514,16 @@ export function PulseView() {
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 mb-0.5 flex-wrap text-[11.5px] font-semibold">
                           {item.kind === 'spread' && verdict === 'actionable' && (
-                            <span className="text-[#00DC82]">Liquid spread</span>
+                            <span className="text-[#00DC82]">Good liquidity</span>
                           )}
                           {item.kind === 'spread' && verdict === 'thin_liquidity' && (
-                            <span className="text-[#F5B800]">Thin pool spread</span>
+                            <span className="text-[#F5B800]">Low liquidity</span>
                           )}
                           {item.kind === 'news' && (
-                            <span className="text-[#FF4F00]">{newsSource ?? 'News'}</span>
+                            <span className="text-[#FF7A00]">{newsSource ?? 'News'}</span>
                           )}
                           {item.severity === 'high' && (
-                            <span className="text-[#FF453A]">High impact</span>
+                            <span className="text-[#FF3B5C]">High impact</span>
                           )}
                         </div>
 
@@ -548,7 +547,7 @@ export function PulseView() {
                                   <Link
                                     key={asset.coingecko_id}
                                     href={`/asset/${getAssetRouteSlug(asset)}?provider=${encodeURIComponent(asset.coingecko_id)}`}
-                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#08090B] border border-white/[0.14] hover:border-[#FF4F00] text-[12px] transition-colors tabular-nums"
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#08090B] border border-white/[0.14] hover:border-[#FF7A00] text-[12px] transition-colors tabular-nums"
                                   >
                                     <span className="font-semibold text-[#F5F5F7]">
                                       {asset.symbol.toUpperCase()}
@@ -559,7 +558,7 @@ export function PulseView() {
                                     {asset.price_change_24h !== null && (
                                       <span
                                         className={`font-semibold ${
-                                          up ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                                          up ? 'text-[#00DC82]' : 'text-[#FF3B5C]'
                                         }`}
                                       >
                                         {formatPercent(asset.price_change_24h)}
@@ -608,13 +607,13 @@ export function PulseView() {
                                   openCopilot({
                                     pulseItemId: item.id,
                                     activeAssetId: primaryAsset?.coingecko_id,
-                                    initialPrompt: `Break down "${headline}" — what is driving this and which Solana token has the best execution?`,
+                                    initialPrompt: `Explain "${headline}" and which version has the best price and liquidity.`,
                                   })
                                 }
                                 className="te-btn-orange px-3 py-1.5 text-[12px] font-bold inline-flex items-center gap-1 cursor-pointer"
                               >
                                 <Terminal className="w-3 h-3" />
-                                <span>Ask Copilot</span>
+                                <span>Ask Ravee</span>
                               </button>
                             </div>
                           </div>
@@ -648,7 +647,7 @@ export function PulseView() {
                               </div>
                               <div
                                 className={`text-[12px] font-semibold leading-tight mt-0.5 ${
-                                  isUp ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                                  isUp ? 'text-[#00DC82]' : 'text-[#FF3B5C]'
                                 }`}
                               >
                                 {formatPercent(liveChg)}
@@ -671,12 +670,12 @@ export function PulseView() {
                               openCopilot({
                                 pulseItemId: item.id,
                                 activeAssetId: primaryAsset?.coingecko_id,
-                                initialPrompt: `Break down "${headline}" for Solana RWA traders.`,
+                                initialPrompt: `Explain "${headline}" in plain English.`,
                               })
                             }
-                            title="Ask Copilot"
-                            aria-label="Ask Copilot about this signal"
-                            className="w-8 h-8 border border-white/[0.12] opacity-80 sm:opacity-65 group-hover:opacity-100 hover:border-[#FF4F00] hover:bg-[#FF4F00] hover:text-[#060607] text-[#A1A7B3] flex items-center justify-center transition-colors cursor-pointer"
+                            title="Ask Ravee"
+                            aria-label="Ask Ravee about this item"
+                            className="w-8 h-8 border border-white/[0.12] opacity-80 sm:opacity-65 group-hover:opacity-100 hover:border-[#FF7A00] hover:bg-[#FF7A00] hover:text-[#060607] text-[#A1A7B3] flex items-center justify-center transition-colors cursor-pointer"
                           >
                             <Terminal className="w-3.5 h-3.5" />
                           </button>
@@ -700,17 +699,16 @@ export function PulseView() {
           <section className="p-4 sm:p-5">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-1.5">
-                <Zap className="w-4 h-4 text-[#FF4F00]" />
+                <Zap className="w-4 h-4 text-[#FF7A00]" />
                 <h2 className="font-pixel text-[14px] font-bold text-[#F5F5F7]">
-                  Live price spreads
+                  Price gaps
                 </h2>
               </div>
-              <span className="text-[11.5px] text-[#7C8391]">Across issuers</span>
             </div>
 
             {liveSpreads.length === 0 ? (
               <p className="text-[13px] text-[#7C8391]">
-                Issuer quotes are tightly aligned right now (&lt;0.15% spread).
+                None right now.
               </p>
             ) : (
               <div className="space-y-2.5">
@@ -720,7 +718,7 @@ export function PulseView() {
                     <Link
                       key={group.key}
                       href={`/asset/${getAssetRouteSlug(spread.cheaper)}?provider=${encodeURIComponent(spread.cheaper.coingecko_id)}`}
-                      className="block p-3 border border-white/[0.12] hover:border-[#FF4F00] bg-[#0B0C0E] hover:bg-[#111317] transition-colors"
+                      className="block p-3 border border-white/[0.12] hover:border-[#FF7A00] bg-[#0B0C0E] hover:bg-[#111317] transition-colors"
                     >
                       <div className="flex items-center justify-between gap-2 mb-1.5">
                         <div className="flex items-center gap-2 min-w-0">
@@ -739,9 +737,9 @@ export function PulseView() {
                                 : 'bg-[#F5B800]/12 text-[#F5B800]'
                             }`}
                           >
-                            {spread.actionable ? 'Liquid' : 'Thin'}
+                            {spread.actionable ? 'Good liquidity' : 'Low liquidity'}
                           </span>
-                          <span className="px-1.5 py-0.5 bg-[#FF4F00] text-[#060607] text-[11.5px] font-bold">
+                          <span className="px-1.5 py-0.5 bg-[#FF7A00] text-[#060607] text-[11.5px] font-bold">
                             {spread.spread_pct.toFixed(2)}%
                           </span>
                         </div>
@@ -773,10 +771,10 @@ export function PulseView() {
                 {moversMode === 'gainers' ? (
                   <TrendingUp className="w-4 h-4 text-[#00DC82]" />
                 ) : (
-                  <TrendingDown className="w-4 h-4 text-[#FF453A]" />
+                  <TrendingDown className="w-4 h-4 text-[#FF3B5C]" />
                 )}
                 <h2 className="font-pixel text-[14px] font-bold text-[#F5F5F7]">
-                  Movers right now
+                  Movers
                 </h2>
               </div>
 
@@ -797,7 +795,7 @@ export function PulseView() {
                   onClick={() => setMoversMode('losers')}
                   className={`px-2.5 py-1 text-[11.5px] font-bold cursor-pointer transition-colors ${
                     moversMode === 'losers'
-                      ? 'bg-[#FF453A] text-[#060607]'
+                      ? 'bg-[#FF3B5C] text-[#060607]'
                       : 'text-[#A1A7B3] hover:text-[#F5F5F7]'
                   }`}
                 >
@@ -850,7 +848,7 @@ export function PulseView() {
                         </div>
                         <div
                           className={`text-[12px] font-bold leading-tight ${
-                            up ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                            up ? 'text-[#00DC82]' : 'text-[#FF3B5C]'
                           }`}
                         >
                           {formatPercent(asset.price_change_24h)}
@@ -866,22 +864,22 @@ export function PulseView() {
           {/* Panel 3: Quick Desk Prompts */}
           <section className="p-4 sm:p-5">
             <h2 className="font-pixel text-[13px] font-bold text-[#A1A7B3] mb-3">
-              Quick desk prompts
+              Quick questions
             </h2>
             <div className="space-y-2">
               {[
-                'Which multi-issuer spread has the deepest liquidity right now?',
-                'What is driving today’s biggest stock and ETF moves?',
-                'Compare PAXG vs XAUT0 liquidity and pricing on Solana',
+                'Where are the biggest price gaps right now?',
+                "What's driving today's biggest stock and ETF moves?",
+                'Compare PAXG and XAUT0 price and liquidity',
               ].map((prompt) => (
                 <button
                   key={prompt}
                   type="button"
                   onClick={() => openCopilot({ initialPrompt: prompt })}
-                  className="w-full text-left px-3.5 py-2.5 bg-[#0B0C0E] border border-white/[0.12] hover:border-[#FF4F00] text-[12.5px] text-[#D4D8E0] hover:text-[#F5F5F7] flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                  className="w-full text-left px-3.5 py-2.5 bg-[#0B0C0E] border border-white/[0.12] hover:border-[#FF7A00] text-[12.5px] text-[#D4D8E0] hover:text-[#F5F5F7] flex items-center justify-between gap-2 transition-colors cursor-pointer"
                 >
                   <span>{prompt}</span>
-                  <ArrowUpRight className="w-3.5 h-3.5 text-[#FF4F00] shrink-0" />
+                  <ArrowUpRight className="w-3.5 h-3.5 text-[#FF7A00] shrink-0" />
                 </button>
               ))}
             </div>

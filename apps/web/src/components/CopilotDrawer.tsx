@@ -84,7 +84,7 @@ function FormattedCopilotText({
           streaming && isLast ? (
             <span
               aria-hidden="true"
-              className="inline-block w-[7px] h-[14px] bg-[#FF4F00] align-middle ml-1 animate-pulse"
+              className="inline-block w-[7px] h-[14px] bg-[#FF7A00] align-middle ml-1 animate-pulse"
             />
           ) : null;
 
@@ -96,7 +96,7 @@ function FormattedCopilotText({
           const content = line.replace(/^\s*[-•*]\s+/, '');
           return (
             <div key={idx} className="flex items-start gap-2 pl-1">
-              <span className="text-[#FF4F00] font-bold select-none mt-[1px]">›</span>
+              <span className="text-[#FF7A00] font-bold select-none mt-[1px]">›</span>
               <span className="flex-1">
                 {renderInlineBold(content)}
                 {cursor}
@@ -344,7 +344,7 @@ export function CopilotDrawer({
                   t.id === assistantTurnId
                     ? {
                         ...t,
-                        content: t.content || `Unable to reach Copilot: ${errMsg}`,
+                        content: t.content || `Could not get an answer: ${errMsg}`,
                         error: errMsg,
                         streaming: false,
                       }
@@ -366,7 +366,7 @@ export function CopilotDrawer({
               t.id === assistantTurnId
                 ? {
                     ...t,
-                    content: t.content || `Copilot error: ${msg}`,
+                    content: t.content || `Something went wrong: ${msg}`,
                     error: msg,
                     streaming: false,
                   }
@@ -442,51 +442,68 @@ export function CopilotDrawer({
     if (activeAssetObj) {
       const sym = activeAssetObj.symbol.toUpperCase();
       return [
-        `Compare Solana issuers for ${activeAssetObj.underlying_ticker ?? sym} — which has the best execution score?`,
-        `Check ${sym} DEX liquidity and 24h momentum on Solana`,
-        `Are there any active spreads or news affecting ${sym}?`,
+        `Which version of ${activeAssetObj.underlying_ticker ?? sym} has the best price and liquidity?`,
+        `How is ${sym} trading today?`,
+        `Any news or price gaps on ${sym}?`,
       ];
     }
     const base = [
-      'What are the biggest multi-issuer spreads on Solana right now?',
-      'Which tokenized gold token on Solana has the deepest liquidity?',
-      'Give me a concise recap of today’s Solana RWA market and news',
+      'Where are the biggest price gaps right now?',
+      'Which gold token is easiest to trade?',
+      "Catch me up on today's market news",
     ];
     if (connected && portfolioHoldings.length > 0) {
-      base.unshift('Analyze my connected Solana RWA portfolio exposure and liquidity');
+      base.unshift('Review my portfolio');
     }
     return base;
   }, [activeAssetObj, connected, portfolioHoldings.length]);
 
-  if (!open) return null;
+  const [mounted, setMounted] = useState(open);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      const raf = requestAnimationFrame(() => {
+        requestAnimationFrame(() => setVisible(true));
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+    setVisible(false);
+    const timer = setTimeout(() => setMounted(false), 200);
+    return () => clearTimeout(timer);
+  }, [open]);
+
+  if (!mounted) return null;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/75 backdrop-blur-xs"
+      className={`fixed inset-0 z-50 flex justify-end bg-black/75 backdrop-blur-xs transition-opacity duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        visible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+      }`}
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label="Ravee Copilot"
+      aria-label="Ask Ravee"
     >
       <div
-        className="w-full sm:w-[460px] h-dvh bg-[#060607] border-l border-white/[0.18] flex flex-col overscroll-contain"
+        className={`w-full sm:w-[460px] h-dvh bg-[#060607] border-l border-white/[0.18] flex flex-col overscroll-contain transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          visible ? 'translate-x-0' : 'translate-x-full'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="h-[64px] px-5 border-b border-white/[0.11] bg-[#0B0C0E] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
-            <span className="w-8 h-8 bg-[#FF4F00] text-[#060607] flex items-center justify-center">
+            <span className="w-8 h-8 bg-[#FF7A00] text-[#060607] flex items-center justify-center">
               <Terminal className="w-4 h-4" />
             </span>
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-pixel text-[15px] font-bold text-[#F5F5F7] leading-none">
-                  ravee copilot
+                  ask ravee
                 </span>
                 <span className="te-keycap">⌘J</span>
-              </div>
-              <div className="text-[12px] text-[#7C8391] mt-0.5">
-                Live Solana RWA desk analyst
               </div>
             </div>
           </div>
@@ -510,7 +527,7 @@ export function CopilotDrawer({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close Copilot"
+              aria-label="Close Ask Ravee"
               className="p-2 text-[#A1A7B3] hover:text-[#F5F5F7] border border-white/[0.14] hover:border-white/40 transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -522,14 +539,14 @@ export function CopilotDrawer({
         {(activeAssetObj || (connected && portfolioHoldings.length > 0)) && (
           <div className="px-5 py-2 border-b border-white/[0.11] bg-[#08090B] flex flex-wrap items-center gap-2 text-[12px]">
             {activeAssetObj && (
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 border border-[#FF4F00]/45 bg-[#FF4F00]/10 text-[#FF4F00] font-semibold">
-                Context: {activeAssetObj.symbol.toUpperCase()}
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 border border-[#FF7A00]/45 bg-[#FF7A00]/10 text-[#FF7A00] font-semibold">
+                {activeAssetObj.symbol.toUpperCase()}
               </span>
             )}
             {connected && portfolioHoldings.length > 0 && (
               <span className="inline-flex items-center gap-1.5 px-2 py-0.5 border border-[#00DC82]/35 bg-[#00DC82]/10 text-[#00DC82] font-semibold tabular-nums">
                 <Wallet className="w-3 h-3" />
-                {portfolioHoldings.length} RWA {portfolioHoldings.length === 1 ? 'holding' : 'holdings'} linked
+                {portfolioHoldings.length} {portfolioHoldings.length === 1 ? 'holding' : 'holdings'}
               </span>
             )}
           </div>
@@ -538,32 +555,18 @@ export function CopilotDrawer({
         {/* Messages */}
         <div ref={scrollRef} className="flex-1 overflow-y-auto px-5 py-5 space-y-5 overscroll-contain">
           {turns.length === 0 ? (
-            <div className="space-y-6 pt-2">
-              <div>
-                <h3 className="text-[16px] text-[#F5F5F7] font-semibold mb-1.5">
-                  Ask anything about Solana RWAs
-                </h3>
-                <p className="text-[13.5px] text-[#A1A7B3] leading-relaxed">
-                  Grounded in live CoinGecko prices, GeckoTerminal Solana DEX depth, multi-issuer execution scores, and Market Pulse signals.
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <div className="text-[12px] text-[#7C8391] font-semibold">
-                  Suggested prompts
-                </div>
-                {starterPrompts.map((prompt) => (
-                  <button
-                    key={prompt}
-                    type="button"
-                    onClick={() => void sendMessage(prompt)}
-                    className="w-full text-left px-3.5 py-3 bg-[#0B0C0E] border border-white/[0.12] hover:border-[#FF4F00] text-[13.5px] text-[#D4D8E0] hover:text-[#F5F5F7] transition-colors duration-150 cursor-pointer flex items-center justify-between gap-3"
-                  >
-                    <span>{prompt}</span>
-                    <ArrowUpRight className="w-4 h-4 text-[#FF4F00] shrink-0" />
-                  </button>
-                ))}
-              </div>
+            <div className="space-y-2 pt-1">
+              {starterPrompts.map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  onClick={() => void sendMessage(prompt)}
+                  className="w-full text-left px-3.5 py-3 bg-[#0B0C0E] border border-white/[0.12] hover:border-[#FF7A00] text-[13.5px] text-[#D4D8E0] hover:text-[#F5F5F7] transition-colors duration-150 cursor-pointer flex items-center justify-between gap-3"
+                >
+                  <span>{prompt}</span>
+                  <ArrowUpRight className="w-4 h-4 text-[#FF7A00] shrink-0" />
+                </button>
+              ))}
             </div>
           ) : (
             turns.map((turn) => (
@@ -575,11 +578,10 @@ export function CopilotDrawer({
                     </div>
                   </div>
                 ) : (
-                  <div className="border-l-2 border-[#FF4F00] pl-3.5 space-y-3">
+                  <div className="border-l-2 border-[#FF7A00] pl-3.5 space-y-3">
                     <div className="flex items-center gap-2 text-[11px] font-semibold text-[#7C8391]">
-                      <span className="text-[#FF4F00] font-pixel">Copilot</span>
-                      {turn.intent && <span>· {turn.intent.replace('_', ' ')}</span>}
-                      {turn.streaming && <span className="text-[#F5F5F7]">· Responding</span>}
+                      <span className="text-[#FF7A00] font-pixel">ravee</span>
+                      {turn.streaming && <span className="text-[#F5F5F7]">· Thinking</span>}
                     </div>
 
                     {turn.content ? (
@@ -588,9 +590,8 @@ export function CopilotDrawer({
                         streaming={turn.streaming}
                       />
                     ) : (
-                      <div className="flex items-center gap-2 text-[13px] text-[#A1A7B3]">
-                        <span>Reading live Solana RWA data</span>
-                        <span className="inline-block w-[7px] h-[14px] bg-[#FF4F00] animate-pulse" />
+                      <div className="flex items-center">
+                        <span className="inline-block w-[7px] h-[14px] bg-[#FF7A00] animate-pulse" />
                       </div>
                     )}
 
@@ -609,7 +610,7 @@ export function CopilotDrawer({
                             return (
                               <div
                                 key={c.coingecko_id}
-                                className="inline-flex items-stretch bg-[#0B0C0E] border border-white/[0.14] hover:border-[#FF4F00]/60 text-[12px] transition-colors tabular-nums"
+                                className="inline-flex items-stretch bg-[#0B0C0E] border border-white/[0.14] hover:border-[#FF7A00]/60 text-[12px] transition-colors tabular-nums"
                               >
                                 <Link
                                   href={`/asset/${c.coingecko_id}`}
@@ -625,7 +626,7 @@ export function CopilotDrawer({
                                   {c.price_change_24h !== null && (
                                     <span
                                       className={`font-semibold ${
-                                        up ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                                        up ? 'text-[#00DC82]' : 'text-[#FF3B5C]'
                                       }`}
                                     >
                                       {formatPercent(c.price_change_24h)}
@@ -651,8 +652,8 @@ export function CopilotDrawer({
                                     title={`Swap ${c.symbol} via Jupiter`}
                                     className={`px-2 py-1 border-l border-white/[0.12] inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors ${
                                       isSwapOpen
-                                        ? 'bg-[#FF4F00] text-[#060607]'
-                                        : 'text-[#FF4F00] hover:bg-[#FF4F00]/15'
+                                        ? 'bg-[#FF7A00] text-[#060607]'
+                                        : 'text-[#FF7A00] hover:bg-[#FF7A00]/15'
                                     }`}
                                   >
                                     <ArrowRightLeft className="w-3 h-3" />
@@ -695,7 +696,7 @@ export function CopilotDrawer({
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask about spreads, issuers, liquidity, or news…"
+              placeholder="Ask..."
               className="flex-1 bg-transparent text-[14px] text-[#F5F5F7] placeholder:text-[#7C8391] focus:outline-none"
             />
             {isBusy ? (

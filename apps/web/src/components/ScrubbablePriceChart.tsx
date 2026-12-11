@@ -28,27 +28,30 @@ const RANGES: Array<{ value: ChartRange; label: string }> = [
   { value: '90', label: '3M' },
 ];
 
+const TIME_FMT = new Intl.DateTimeFormat('en-US', {
+  hour: 'numeric',
+  minute: '2-digit',
+});
+
+const DATE_FMT = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+});
+
+const TOOLTIP_FMT = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+});
+
 function formatAxisTick(ts: number, range: ChartRange): string {
   const date = new Date(ts);
-  if (range === '1') {
-    return new Intl.DateTimeFormat('en-US', {
-      hour: 'numeric',
-      minute: '2-digit',
-    }).format(date);
-  }
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-  }).format(date);
+  return range === '1' ? TIME_FMT.format(date) : DATE_FMT.format(date);
 }
 
 function formatTooltipTime(ts: number): string {
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(new Date(ts));
+  return TOOLTIP_FMT.format(new Date(ts));
 }
 
 export function ScrubbablePriceChart({
@@ -127,9 +130,9 @@ export function ScrubbablePriceChart({
 
   const activePoint = hoverIdx !== null && coords[hoverIdx] ? coords[hoverIdx] : null;
   const activeColor = useMemo(() => {
-    if (coords.length < 2) return '#FF4F00';
+    if (coords.length < 2) return '#FF7A00';
     const comparePrice = activePoint ? activePoint.price : coords[coords.length - 1].price;
-    return comparePrice >= coords[0].price ? '#00DC82' : '#FF453A';
+    return comparePrice >= coords[0].price ? '#00DC82' : '#FF3B5C';
   }, [coords, activePoint]);
 
   const { leftPath, areaPath, rightPath } = useMemo(() => {
@@ -229,16 +232,14 @@ export function ScrubbablePriceChart({
           <div className="w-full h-full flex flex-col justify-between py-4">
             <div className="h-[1px] w-full bg-white/[0.06]" />
             <div className="flex items-center justify-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-[#FF4F00] animate-pulse" />
-              <span className="text-[13px] text-[#7C8391]">Loading price series...</span>
+              <span className="w-2 h-2 rounded-full bg-[#FF7A00] animate-pulse" />
+              <span className="text-[13px] text-[#7C8391]">Loading...</span>
             </div>
             <div className="h-[1px] w-full bg-white/[0.06]" />
           </div>
         ) : coords.length < 2 ? (
           <div className="w-full h-full flex items-center justify-center border border-dashed border-white/[0.12] bg-[#08090B]">
-            <span className="text-[13px] text-[#7C8391]">
-              Price history is not available for this timeframe yet.
-            </span>
+            <span className="text-[13px] text-[#7C8391]">No data</span>
           </div>
         ) : (
           <>
@@ -253,7 +254,7 @@ export function ScrubbablePriceChart({
               onPointerLeave={handleLeave}
               onKeyDown={handleKeyDown}
               role="img"
-              aria-label="Interactive price history chart. Use left and right arrow keys to inspect points."
+              aria-label="Price chart. Use left and right arrow keys to inspect prices."
             >
               <defs>
                 <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
@@ -324,7 +325,7 @@ export function ScrubbablePriceChart({
                   y1={0}
                   x2={activePoint.x}
                   y2={height}
-                  stroke="#FF4F00"
+                  stroke="#FF7A00"
                   strokeWidth="1"
                   vectorEffect="non-scaling-stroke"
                 />
@@ -351,8 +352,16 @@ export function ScrubbablePriceChart({
                   top: `${(marker.y / height) * 100}%`,
                 }}
               >
+                {!activePoint && (
+                  <span
+                    className="te-chart-ring absolute inset-0 rounded-full"
+                    style={{
+                      border: `1.5px solid ${activeColor}`,
+                    }}
+                  />
+                )}
                 <span
-                  className="block rounded-full"
+                  className="relative block rounded-full"
                   style={{
                     width: activePoint ? 10 : 8,
                     height: activePoint ? 10 : 8,
@@ -379,7 +388,7 @@ export function ScrubbablePriceChart({
                 {activeDeltaPct !== null && (
                   <span
                     className={`font-semibold ${
-                      activeDeltaPct >= 0 ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                      activeDeltaPct >= 0 ? 'text-[#00DC82]' : 'text-[#FF3B5C]'
                     }`}
                   >
                     {formatPercent(activeDeltaPct)}

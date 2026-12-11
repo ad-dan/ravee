@@ -56,13 +56,13 @@ export function getCopilotCacheStats() {
  * providers can cache the system prompt prefix.
  */
 const STATIC_SYSTEM_PROMPT = [
-  'You are Ravee Copilot, a crisp, calm Solana Real-World Asset (RWA) desk analyst.',
-  'Answer in plain English with concise bullets and exact numbers grounded STRICTLY in the LIVE DATA block attached to the latest user message.',
+  'You are Ravee, a helpful market assistant for people tracking and trading stocks, ETFs, bonds, and gold on Solana.',
+  'Write in plain, simple English from the user’s point of view. Use short bullets and exact numbers from the LIVE DATA block.',
   'Rules:',
-  '- NEVER invent prices, yields, liquidity, or token symbols not present in LIVE DATA.',
-  '- When comparing Solana issuers of the same underlying (e.g. NVDAX vs NVDAON, PAXG vs XAUT0), cite ISSUER_SCORES (score/100, preferred vs thin_liquidity) and DEX liquidity.',
-  '- Keep responses tight (80-160 words unless asked for a deep dive). No hype, no emojis, no "As an AI..." disclaimers.',
-  '- If an asset or figure is not in LIVE DATA, say so directly.',
+  '- NEVER invent prices, yields, liquidity, or token symbols not in LIVE DATA.',
+  '- When comparing versions of the same asset (like NVDAX vs NVDAON or PAXG vs XAUT0), clearly explain which has the better price and liquidity in plain words. Never print raw internal field names like ISSUER_SCORES, preferred, or thin_liquidity.',
+  '- Keep replies short (80-150 words unless asked for more detail). No hype, no em dashes, no emojis, no "As an AI..." disclaimers.',
+  '- If a number is missing from LIVE DATA, say so directly.',
 ].join('\n');
 
 const STOPWORDS = new Set([
@@ -257,6 +257,7 @@ export async function prepareCopilotContext(
   const tokens = qLower
     .replace(/[^a-z0-9\s&$]/g, ' ')
     .split(/\s+/)
+    .map((t) => t.replace(/^\$+/, ''))
     .filter((t) => t.length >= 2 && !STOPWORDS.has(t));
 
   const wantedCategories = new Set<string>();
@@ -282,9 +283,10 @@ export async function prepareCopilotContext(
 
     let rank = 0;
     for (const tok of tokens) {
+      const escaped = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       if (exactSymbols.has(tok)) {
         rank = Math.max(rank, 100);
-      } else if (new RegExp(`\\b${tok}\\b`, 'i').test(nameHay)) {
+      } else if (new RegExp(`\\b${escaped}\\b`, 'i').test(nameHay)) {
         rank = Math.max(rank, 70);
       } else if (tok.length >= 4 && nameHay.includes(tok)) {
         rank = Math.max(rank, 50);

@@ -43,7 +43,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const { data: assets = [] } = useQuery({
     queryKey: ['ravee-assets', 'all'],
     queryFn: () => fetchAssets({ limit: 300 }),
-    staleTime: 60_000,
+    staleTime: 120_000,
     enabled: open,
   });
 
@@ -122,13 +122,13 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       <div className="w-full bg-[#060607] border border-white/[0.22] shadow-[0_24px_64px_rgba(0,0,0,0.85)] overflow-hidden">
         {/* Search Header */}
         <div className="flex items-center gap-3 px-4 sm:px-5 py-3.5 border-b border-white/[0.11] bg-[#0B0C0E]">
-          <Search className="w-4 h-4 text-[#FF4F00] shrink-0" />
+          <Search className="w-4 h-4 text-[#FF7A00] shrink-0" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search Nvidia, S&P 500, Gold, treasuries, or mint..."
+            placeholder="Search markets or paste address..."
             className="w-full bg-transparent text-[15px] text-[#F5F5F7] placeholder:text-[#7C8391] focus:outline-none"
           />
           {query && (
@@ -180,7 +180,6 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
             <HardwareEmptyState
               variant="search"
               title="No matching markets"
-              description="Try another ticker, issuer name, or switch categories above."
               action={
                 <button
                   type="button"
@@ -235,11 +234,12 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                           ? `Remove ${clean.displayName} from watchlist`
                           : `Add ${clean.displayName} to watchlist`
                       }
-                      className="p-1.5 -ml-1 text-[#7C8391] hover:text-[#FF4F00] transition-colors cursor-pointer shrink-0"
+                      className="te-press p-1.5 -ml-1 text-[#7C8391] hover:text-[#FF7A00] cursor-pointer shrink-0"
                     >
                       <Star
+                        key={watched ? 'on' : 'off'}
                         className={`w-4 h-4 ${
-                          watched ? 'fill-[#FF4F00] text-[#FF4F00]' : ''
+                          watched ? 'fill-[#FF7A00] text-[#FF7A00] te-star-pop' : ''
                         }`}
                       />
                     </button>
@@ -254,7 +254,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                       <div className="flex items-center gap-2">
                         <span
                           className={`text-[14.5px] font-semibold truncate ${
-                            active ? 'text-[#FF4F00]' : 'text-[#F5F5F7]'
+                            active ? 'text-[#FF7A00]' : 'text-[#F5F5F7]'
                           }`}
                         >
                           {clean.displayName}
@@ -266,8 +266,8 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                       <p className="text-[12px] text-[#7C8391] truncate">
                         {CATEGORY_META[asset.category].label} ·{' '}
                         {group.providers.length > 1
-                          ? `${group.providers.length} providers · Best via ${clean.providerShort}`
-                          : `via ${clean.providerShort}`}
+                          ? `${group.providers.length} issuers · ${clean.providerShort}`
+                          : clean.providerShort}
                       </p>
                     </div>
                   </div>
@@ -292,7 +292,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                     </div>
                     <ArrowRight
                       className={`w-4 h-4 transition-opacity ${
-                        active ? 'text-[#FF4F00] opacity-100' : 'opacity-0'
+                        active ? 'text-[#FF7A00] opacity-100' : 'opacity-0'
                       }`}
                     />
                   </div>
@@ -311,23 +311,23 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
               onClose();
               openCopilot({ initialPrompt: q });
             }}
-            className="w-full px-5 py-3 border-t border-white/[0.11] bg-[#0B0C0E] hover:bg-[#FF4F00] text-[#FF4F00] hover:text-[#060607] flex items-center justify-between text-[13px] font-semibold transition-colors duration-150 cursor-pointer"
+            className="w-full px-5 py-3 border-t border-white/[0.11] bg-[#0B0C0E] hover:bg-[#FF7A00] text-[#FF7A00] hover:text-[#060607] flex items-center justify-between text-[13px] font-semibold transition-colors duration-150 cursor-pointer"
           >
             <span className="flex items-center gap-2 truncate">
               <Terminal className="w-4 h-4 shrink-0" />
-              <span className="truncate">Ask Ravee Copilot: “{query.trim()}”</span>
+              <span className="truncate">Ask Ravee: &ldquo;{query.trim()}&rdquo;</span>
             </span>
             <ArrowRight className="w-4 h-4 shrink-0" />
           </button>
         )}
 
         {/* Footer Hints */}
-        <div className="px-5 py-3 border-t border-white/[0.11] bg-[#08090B] flex items-center justify-between text-[12px] text-[#7C8391]">
+        <div className="px-5 py-2.5 border-t border-white/[0.11] bg-[#08090B] flex items-center justify-between text-[12px] text-[#7C8391]">
           <span className="flex items-center gap-1.5">
-            <CornerDownLeft className="w-3.5 h-3.5 text-[#FF4F00]" />
-            <span>Enter to open · Star to watch · ⌘J Copilot</span>
+            <CornerDownLeft className="w-3.5 h-3.5 text-[#FF7A00]" />
+            <span>Open</span>
           </span>
-          <span className="font-pixel lowercase text-[#F5F5F7] text-[13px]">ravee</span>
+          <span>⌘J Ask</span>
         </div>
       </div>
     </ModalDialog>

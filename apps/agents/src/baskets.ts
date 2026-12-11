@@ -38,10 +38,9 @@ const CURATED_BASKET_SPECS: CuratedBasketSpec[] = [
   {
     id: 'curated-all-weather',
     slug: 'all-weather',
-    name: 'All-Weather RWA',
-    tagline: 'Balanced equities, treasuries, and gold',
-    description:
-      'Classic multi-asset macro allocation on Solana: tokenized S&P 500 and Nasdaq-100 for growth, US Treasuries for stability, and tokenized Gold as an inflation hedge.',
+    name: 'All-Weather',
+    tagline: 'Stocks, bonds, and gold',
+    description: '',
     targets: [
       { tickers: ['SPY', 'IVV', 'VOO'], fallbackCategory: 'etfs', weight_pct: 35 },
       { tickers: ['USDY', 'USYC', 'USTB', 'OUSG', 'UST'], fallbackCategory: 'treasuries', weight_pct: 30 },
@@ -52,10 +51,9 @@ const CURATED_BASKET_SPECS: CuratedBasketSpec[] = [
   {
     id: 'curated-mag-7',
     slug: 'mag-7',
-    name: 'Tokenized Mag 7',
-    tagline: 'US mega-cap tech on Solana 24/7',
-    description:
-      'Equal-tilted exposure to America’s largest technology leaders—auto-routed to the deepest-liquidity Solana issuer for each ticker.',
+    name: 'Mag 7',
+    tagline: 'Seven largest US tech stocks',
+    description: '',
     targets: [
       { tickers: ['NVDA'], fallbackCategory: 'stocks', weight_pct: 20 },
       { tickers: ['AAPL'], fallbackCategory: 'stocks', weight_pct: 15 },
@@ -70,9 +68,8 @@ const CURATED_BASKET_SPECS: CuratedBasketSpec[] = [
     id: 'curated-inflation-shield',
     slug: 'inflation-shield',
     name: 'Inflation Shield',
-    tagline: 'Hard commodities + T-Bill cash flow',
-    description:
-      'Defensive hard-asset basket pairing tokenized Gold and broad commodities with liquid on-chain US Treasury yield.',
+    tagline: 'Gold, silver, and US Treasury bills',
+    description: '',
     targets: [
       { tickers: ['XAU', 'PAXG', 'XAUT'], fallbackCategory: 'commodities', weight_pct: 45 },
       { tickers: ['USDY', 'USYC', 'USTB', 'UST'], fallbackCategory: 'treasuries', weight_pct: 35 },
@@ -82,10 +79,9 @@ const CURATED_BASKET_SPECS: CuratedBasketSpec[] = [
   {
     id: 'curated-ai-compute',
     slug: 'ai-compute',
-    name: 'AI & Compute Leaders',
-    tagline: 'Semiconductors, cloud hyperscalers & QQQ',
-    description:
-      'High-conviction AI infrastructure basket combining semiconductor leaders, cloud platforms, and Nasdaq-100 tech exposure.',
+    name: 'AI & Compute',
+    tagline: 'Chips, cloud, and Nasdaq-100',
+    description: '',
     targets: [
       { tickers: ['NVDA'], fallbackCategory: 'stocks', weight_pct: 30 },
       { tickers: ['MSFT'], fallbackCategory: 'stocks', weight_pct: 25 },
@@ -98,9 +94,8 @@ const CURATED_BASKET_SPECS: CuratedBasketSpec[] = [
     id: 'curated-index-core',
     slug: 'index-core',
     name: 'US Index Core',
-    tagline: 'Passive S&P 500 + Nasdaq-100 + T-Bills',
-    description:
-      'Set-and-forget core index portfolio combining broad US equity indices with a liquid Treasury reserve.',
+    tagline: 'S&P 500, Nasdaq-100, and Treasury bills',
+    description: '',
     targets: [
       { tickers: ['SPY', 'IVV', 'VOO'], fallbackCategory: 'etfs', weight_pct: 50 },
       { tickers: ['QQQ'], fallbackCategory: 'etfs', weight_pct: 30 },
@@ -255,7 +250,12 @@ function enrichBasket(
   };
 }
 
-function buildCuratedBaskets(assets: RwaAsset[]): EnrichedBasket[] {
+let cachedCuratedBaskets: { loadedAt: number; data: EnrichedBasket[] } | null = null;
+
+function buildCuratedBaskets(assets: RwaAsset[], loadedAt?: number): EnrichedBasket[] {
+  if (loadedAt && cachedCuratedBaskets && cachedCuratedBaskets.loadedAt === loadedAt) {
+    return cachedCuratedBaskets.data;
+  }
   const results: EnrichedBasket[] = [];
   const createdAt = '2026-12-01T00:00:00.000Z';
 
@@ -296,6 +296,9 @@ function buildCuratedBaskets(assets: RwaAsset[]): EnrichedBasket[] {
     if (enriched) results.push(enriched);
   }
 
+  if (loadedAt) {
+    cachedCuratedBaskets = { loadedAt, data: results };
+  }
   return results;
 }
 
@@ -326,7 +329,7 @@ async function fetchCustomBasketRows(walletAddress?: string): Promise<CustomBask
 
 export async function listBaskets(walletAddress?: string): Promise<EnrichedBasket[]> {
   const snap = await getAssetsSnapshot();
-  const curated = buildCuratedBaskets(snap.assets);
+  const curated = buildCuratedBaskets(snap.assets, snap.loadedAt);
 
   const customRows = walletAddress ? await fetchCustomBasketRows(walletAddress) : [];
   const custom: EnrichedBasket[] = [];
@@ -349,8 +352,8 @@ export async function listBaskets(walletAddress?: string): Promise<EnrichedBaske
         id: row.id,
         slug: row.id,
         name: row.name,
-        tagline: `Custom basket · ${legs.length} assets`,
-        description: row.description || `Custom Solana RWA basket with ${legs.length} constituents.`,
+        tagline: legs.slice(0, 3).map((l) => l.asset.symbol.toUpperCase()).join(' · '),
+        description: row.description || '',
         kind: 'custom',
         wallet_address: row.wallet_address,
         created_at: row.created_at,
@@ -365,7 +368,7 @@ export async function listBaskets(walletAddress?: string): Promise<EnrichedBaske
 
 export async function getBasketById(idOrSlug: string): Promise<EnrichedBasket | null> {
   const snap = await getAssetsSnapshot();
-  const curated = buildCuratedBaskets(snap.assets);
+  const curated = buildCuratedBaskets(snap.assets, snap.loadedAt);
   const foundCurated = curated.find((b) => b.id === idOrSlug || b.slug === idOrSlug);
   if (foundCurated) return foundCurated;
 
@@ -401,8 +404,8 @@ export async function getBasketById(idOrSlug: string): Promise<EnrichedBasket | 
       id: row.id,
       slug: row.id,
       name: row.name,
-      tagline: `Custom basket · ${legs.length} assets`,
-      description: row.description || `Custom Solana RWA basket with ${legs.length} constituents.`,
+      tagline: legs.slice(0, 3).map((l) => l.asset.symbol.toUpperCase()).join(' · '),
+      description: row.description || '',
       kind: 'custom',
       wallet_address: row.wallet_address,
       created_at: row.created_at,
@@ -421,7 +424,7 @@ export async function createCustomBasket(
   for (const leg of input.legs) {
     if (seen.has(leg.coingecko_id)) continue;
     const asset = snap.byId.get(leg.coingecko_id);
-    if (asset && leg.weight_pct > 0) {
+    if (asset && leg.weight_pct > 0 && asset.price_usd !== null && asset.price_usd > 0) {
       seen.add(leg.coingecko_id);
       validLegs.push({
         coingecko_id: asset.coingecko_id,
@@ -432,7 +435,7 @@ export async function createCustomBasket(
   }
 
   if (validLegs.length < 2) {
-    throw new Error('A basket must contain at least 2 valid Solana RWA assets.');
+    throw new Error('Add at least 2 assets to build a basket.');
   }
 
   const totalW = validLegs.reduce((s, l) => s + l.weight_pct, 0);
@@ -476,8 +479,8 @@ export async function createCustomBasket(
       id: row.id,
       slug: row.id,
       name: row.name,
-      tagline: `Custom basket · ${validLegs.length} assets`,
-      description: row.description || `Custom Solana RWA basket with ${validLegs.length} constituents.`,
+      tagline: validLegs.slice(0, 3).map((l) => l.asset.symbol.toUpperCase()).join(' · '),
+      description: row.description || '',
       kind: 'custom',
       wallet_address: row.wallet_address,
       created_at: row.created_at,
@@ -577,14 +580,17 @@ export async function getBasketChart(
 export async function getBasketTechnicals(
   basket: EnrichedBasket
 ): Promise<RwaAssetTechnicals> {
-  const results = await mapWithConcurrency(basket.legs, 3, async (leg) => {
-    try {
-      const tech = await computeAssetTechnicals(leg.coingecko_id);
-      return { leg, tech };
-    } catch {
-      return { leg, tech: null as RwaAssetTechnicals | null };
-    }
-  });
+  const [results, chart90] = await Promise.all([
+    mapWithConcurrency(basket.legs, 3, async (leg) => {
+      try {
+        const tech = await computeAssetTechnicals(leg.coingecko_id);
+        return { leg, tech };
+      } catch {
+        return { leg, tech: null as RwaAssetTechnicals | null };
+      }
+    }),
+    getBasketChart(basket, '90').catch(() => null),
+  ]);
 
   const weightedAvg = (getter: (t: RwaAssetTechnicals) => number | null): number | null => {
     let sum = 0;
@@ -624,8 +630,7 @@ export async function getBasketTechnicals(
 
   const range_52w_pct = weightedAvg((t) => t.range_52w_pct);
 
-  // Derive composite 365d/90d index range from 90d blended chart
-  const chart90 = await getBasketChart(basket, '90').catch(() => null);
+  // Derive composite 365d/90d index range from 90d blended chart (fetched in parallel above)
   const vals = (chart90?.prices ?? []).map((p) => p[1]).filter((v) => Number.isFinite(v));
   const low_52w = vals.length >= 2 ? Number(Math.min(...vals).toFixed(2)) : null;
   const high_52w = vals.length >= 2 ? Number(Math.max(...vals).toFixed(2)) : null;

@@ -23,7 +23,7 @@ export function AssetAvatar({ src, symbol, name, size = 32 }: AssetAvatarProps) 
     >
       <span
         aria-hidden="true"
-        className={`font-pixel text-[11px] font-bold tracking-tight text-[#FF4F00] transition-opacity duration-150 ${
+        className={`font-pixel text-[11px] font-bold tracking-tight text-[#FF7A00] transition-opacity duration-150 ${
           src && !failed && loaded ? 'opacity-0' : 'opacity-100'
         }`}
       >
@@ -37,6 +37,7 @@ export function AssetAvatar({ src, symbol, name, size = 32 }: AssetAvatarProps) 
           alt={name}
           width={size}
           height={size}
+          loading="lazy"
           decoding="async"
           onLoad={() => setLoaded(true)}
           onError={() => setFailed(true)}

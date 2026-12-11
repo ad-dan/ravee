@@ -1,32 +1,40 @@
 import type { RwaCategory } from '@ravee/shared';
 
+const USD_2 = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const USD_4 = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 4,
+  maximumFractionDigits: 4,
+});
+
+const NUM_2 = new Intl.NumberFormat('en-US', {
+  maximumFractionDigits: 2,
+});
+
+const NY_CLOCK_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  weekday: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
 export function formatPrice(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return '—';
   }
-  if (value >= 1000) {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(value);
-  }
   if (value >= 1) {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(value);
+    return USD_2.format(value);
   }
   if (value >= 0.01) {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 4,
-      maximumFractionDigits: 4,
-    }).format(value);
+    return USD_4.format(value);
   }
   return `$${value.toFixed(6)}`;
 }
@@ -67,9 +75,48 @@ export function formatNumber(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return '—';
   }
-  return new Intl.NumberFormat('en-US', {
-    maximumFractionDigits: 2,
-  }).format(value);
+  return NUM_2.format(value);
+}
+
+/**
+ * Keeps only digits and at most one decimal point so inputs like "12.3.4" never produce NaN.
+ */
+export function sanitizeDecimalInput(raw: string): string {
+  const cleaned = raw.replace(/[^0-9.]/g, '');
+  const dotIdx = cleaned.indexOf('.');
+  if (dotIdx === -1) return cleaned;
+  return cleaned.slice(0, dotIdx + 1) + cleaned.slice(dotIdx + 1).replace(/\./g, '');
+}
+
+/**
+ * Turns raw wallet/RPC/fetch errors into short, readable messages.
+ */
+export function friendlyErrorMessage(err: unknown, fallback: string): string {
+  if (!err) return fallback;
+  const raw = err instanceof Error ? err.message : String(err);
+  const lower = raw.toLowerCase();
+
+  if (
+    lower.includes('user rejected') ||
+    lower.includes('rejected the request') ||
+    lower.includes('cancelled') ||
+    lower.includes('canceled')
+  ) {
+    return 'Cancelled in wallet.';
+  }
+  if (lower.includes('walletnotconnected') || lower.includes('not connected')) {
+    return 'Connect your wallet first.';
+  }
+  if (lower.includes('aborterror') || lower.includes('timed out') || lower.includes('timeout')) {
+    return 'Request timed out. Try again.';
+  }
+  if (lower.includes('failed to fetch') || lower.includes('networkerror')) {
+    return 'Network error. Check your connection and try again.';
+  }
+  if (lower.includes('429') || lower.includes('rate limit')) {
+    return 'Too many requests. Wait a moment and try again.';
+  }
+  return raw.length > 0 && raw.length < 140 ? raw : fallback;
 }
 
 export function shortAddress(address: string, chars = 4): string {
@@ -124,13 +171,7 @@ export interface MarketClockStatus {
 
 export function getMarketClockStatus(now = new Date()): MarketClockStatus {
   // Compute current time in America/New_York
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/New_York',
-    weekday: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).formatToParts(now);
+  const parts = NY_CLOCK_FORMATTER.formatToParts(now);
 
   const weekday = parts.find((p) => p.type === 'weekday')?.value ?? 'Mon';
   const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? '12');

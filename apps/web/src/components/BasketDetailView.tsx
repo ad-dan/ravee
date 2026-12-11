@@ -43,6 +43,7 @@ import {
   formatCompactUsd,
   formatPercent,
   formatPrice,
+  sanitizeDecimalInput,
 } from '@/lib/format';
 import { useUI } from './Providers';
 import { AssetAvatar } from './AssetAvatar';
@@ -65,7 +66,7 @@ const RANGE_LABELS: Record<ChartRange, string> = {
 };
 
 const CATEGORY_COLORS: Record<RwaCategory, string> = {
-  stocks: '#FF4F00',
+  stocks: '#FF7A00',
   etfs: '#F5F2EB',
   treasuries: '#00DC82',
   commodities: '#F5B800',
@@ -146,6 +147,7 @@ export function BasketDetailView({ id }: { id: string }) {
     data: basket,
     isLoading,
     isError,
+    refetch: refetchBasket,
   } = useQuery({
     queryKey: ['ravee-basket-detail', id],
     queryFn: () => fetchBasketDetail(id),
@@ -153,31 +155,27 @@ export function BasketDetailView({ id }: { id: string }) {
   });
 
   const { data: chartData, isLoading: chartLoading } = useQuery({
-    queryKey: ['ravee-basket-chart', basket?.id ?? id, range],
+    queryKey: ['ravee-basket-chart', id, range],
     queryFn: () =>
-      fetchBasketChart(basket?.slug ?? id, range, basket?.sparkline_7d),
-    enabled: Boolean(basket),
+      fetchBasketChart(id, range, basket?.sparkline_7d),
     staleTime: 180_000,
   });
 
   const { data: technicals, isLoading: technicalsLoading } = useQuery({
-    queryKey: ['ravee-basket-technicals', basket?.id ?? id],
-    queryFn: () => fetchBasketTechnicals(basket?.slug ?? id),
-    enabled: Boolean(basket),
+    queryKey: ['ravee-basket-technicals', id],
+    queryFn: () => fetchBasketTechnicals(id),
     staleTime: 600_000,
   });
 
   const { data: predictions = [], isLoading: predictionsLoading } = useQuery({
-    queryKey: ['ravee-basket-predictions', basket?.id ?? id],
-    queryFn: () => fetchBasketPredictions(basket?.slug ?? id),
-    enabled: Boolean(basket),
+    queryKey: ['ravee-basket-predictions', id],
+    queryFn: () => fetchBasketPredictions(id),
     staleTime: 600_000,
   });
 
   const { data: newsItems = [], isLoading: newsLoading } = useQuery({
-    queryKey: ['ravee-basket-news', basket?.id ?? id],
-    queryFn: () => fetchBasketNews(basket?.slug ?? id),
-    enabled: Boolean(basket),
+    queryKey: ['ravee-basket-news', id],
+    queryFn: () => fetchBasketNews(id),
     staleTime: 600_000,
   });
 
@@ -403,7 +401,7 @@ export function BasketDetailView({ id }: { id: string }) {
                 taker: owner,
               });
               if (!order.transaction || !order.requestId) {
-                throw new Error(order.error ?? 'Insufficient USDC or route unavailable');
+                throw new Error(order.error ?? 'Not enough USDC or no route found');
               }
               builtLegs.push({
                 idx,
@@ -421,7 +419,7 @@ export function BasketDetailView({ id }: { id: string }) {
                 intervalSeconds: activeFreq.seconds,
               });
               if (!order.transaction || !order.requestId) {
-                throw new Error(order.error ?? 'Unable to build recurring order');
+                throw new Error(order.error ?? 'Could not set up recurring buy');
               }
               builtLegs.push({
                 idx,
@@ -439,9 +437,20 @@ export function BasketDetailView({ id }: { id: string }) {
         })
       );
 
-      if (builtLegs.length === 0) {
+      const minLegUsd = Math.min(...legBreakdown.map((l) => l.allocUsd));
+      if (minLegUsd < 0.5) {
+        setExecError('Enter a slightly larger amount so each asset receives at least $0.50 USDC.');
+        return;
+      }
+
+      if (builtLegs.length < legBreakdown.length) {
         setExecError(
-          'Could not prepare any basket legs. Check your wallet USDC balance and try again.'
+          builtLegs.length === 0
+            ? 'Could not prepare this basket. Check your USDC balance and try again.'
+            : 'One or more assets could not be quoted. Cancelled so you do not get a partial basket.'
+        );
+        setLegStatuses((prev) =>
+          prev.map((s) => (s.state === 'signing' ? { ...s, state: 'error', error: 'Cancelled' } : s))
         );
         return;
       }
@@ -476,7 +485,7 @@ export function BasketDetailView({ id }: { id: string }) {
             } else {
               updateLeg(leg.idx, {
                 state: 'error',
-                error: res.error ?? 'Swap failed to land',
+                error: res.error ?? "Swap didn't go through",
               });
             }
           } else {
@@ -489,7 +498,7 @@ export function BasketDetailView({ id }: { id: string }) {
             } else {
               updateLeg(leg.idx, {
                 state: 'error',
-                error: res.error ?? 'DCA failed to land',
+                error: res.error ?? "Auto-buy didn't go through",
               });
             }
           }
@@ -505,7 +514,20 @@ export function BasketDetailView({ id }: { id: string }) {
         void queryClient.invalidateQueries({ queryKey: ['ravee-dca-orders', owner] });
       }
     } catch (err) {
-      setExecError(err instanceof Error ? err.message : 'Basket execution cancelled or failed.');
+      const msg =
+        err instanceof Error && /reject|cancel/i.test(err.message)
+          ? 'Cancelled in wallet.'
+          : err instanceof Error
+            ? err.message
+            : 'Basket order cancelled.';
+      setExecError(msg);
+      setLegStatuses((prev) =>
+        prev.map((s) =>
+          s.state === 'signing' || s.state === 'quoting'
+            ? { ...s, state: 'error', error: 'Cancelled' }
+            : s
+        )
+      );
     } finally {
       setExecuting(false);
     }
@@ -525,16 +547,28 @@ export function BasketDetailView({ id }: { id: string }) {
     return (
       <div className="px-6 py-20">
         <HardwareEmptyState
-          variant="search"
-          title="Basket not found"
-          description="This RWA basket does not exist or may have been deleted."
+          variant={isError ? 'signal' : 'search'}
+          title={isError ? 'Could not load basket' : 'Basket not found'}
           action={
-            <Link
-              href="/baskets"
-              className="te-btn-orange inline-flex items-center gap-2 px-5 py-3 text-[14px] font-bold"
-            >
-              <ArrowLeft className="w-4 h-4" /> Back to baskets
-            </Link>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              {isError && (
+                <button
+                  type="button"
+                  onClick={() => void refetchBasket()}
+                  className="te-btn-orange inline-flex items-center gap-2 px-5 py-3 text-[14px] font-bold cursor-pointer"
+                >
+                  Try again
+                </button>
+              )}
+              <Link
+                href="/baskets"
+                className={`${
+                  isError ? 'te-btn-outline' : 'te-btn-orange'
+                } inline-flex items-center gap-2 px-5 py-3 text-[14px] font-bold`}
+              >
+                <ArrowLeft className="w-4 h-4" /> Back to baskets
+              </Link>
+            </div>
           }
         />
       </div>
@@ -544,9 +578,9 @@ export function BasketDetailView({ id }: { id: string }) {
   const isOwnerCustom =
     basket.kind === 'custom' && walletAddress && basket.wallet_address === walletAddress;
 
-  const basketSummaryPrompt = `Analyze the "${basket.name}" Solana RWA basket (${basket.legs
+  const basketSummaryPrompt = `Review the "${basket.name}" basket (${basket.legs
     .map((l) => `${getCleanAssetDisplay(l.asset).displaySymbol} ${l.weight_pct.toFixed(0)}%`)
-    .join(', ')}) — evaluate risk balance, diversification, DEX liquidity, and recent performance.`;
+    .join(', ')}). How is its balance, liquidity, and recent performance?`;
 
   const renderTradeTicket = () => (
     <div>
@@ -561,7 +595,7 @@ export function BasketDetailView({ id }: { id: string }) {
             onClick={() => handleSwitchMode('buy')}
             className={`px-3.5 py-1.5 text-[13px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
               mode === 'buy'
-                ? 'bg-[#FF4F00] text-[#060607]'
+                ? 'bg-[#FF7A00] text-[#060607]'
                 : 'bg-[#08090B] text-[#A1A7B3] hover:text-[#F5F5F7]'
             }`}
           >
@@ -583,7 +617,7 @@ export function BasketDetailView({ id }: { id: string }) {
         </div>
 
         <span className="text-[12px] text-[#A1A7B3] tabular-nums">
-          {basket.legs.length} legs · Jupiter
+          Jupiter
         </span>
       </div>
 
@@ -592,11 +626,8 @@ export function BasketDetailView({ id }: { id: string }) {
         <div className="te-dashed-slot p-4">
           <div className="flex items-center justify-between text-[12px] text-[#7C8391] mb-1.5">
             <label htmlFor="basket-detail-amount-input">
-              {mode === 'dca' ? 'Total DCA deposit (USDC)' : 'Pay amount (USDC)'}
+              {mode === 'dca' ? 'Total (USDC)' : 'Amount (USDC)'}
             </label>
-            <span className="tabular-nums text-[#A1A7B3]">
-              Min pool {formatCompactUsd(basket.min_liquidity_usd)}
-            </span>
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -606,7 +637,7 @@ export function BasketDetailView({ id }: { id: string }) {
               type="text"
               inputMode="decimal"
               value={amountInput}
-              onChange={(e) => setAmountInput(e.target.value.replace(/[^0-9.]/g, ''))}
+              onChange={(e) => setAmountInput(sanitizeDecimalInput(e.target.value))}
               placeholder="0"
               className="w-full bg-transparent font-pixel text-[32px] font-bold text-[#F5F5F7] focus:outline-none"
             />
@@ -655,7 +686,7 @@ export function BasketDetailView({ id }: { id: string }) {
 
             <div>
               <div className="flex items-center justify-between text-[11.5px] text-[#7C8391] mb-1.5">
-                <span>Orders per asset</span>
+                <span>Number of buys</span>
                 <span className="tabular-nums text-[#F5F5F7] font-semibold">
                   {dcaOrders} × {activeFreq.label.toLowerCase()}
                 </span>
@@ -683,8 +714,8 @@ export function BasketDetailView({ id }: { id: string }) {
         {/* Order Split Preview */}
         <div className="border border-white/[0.11] bg-[#08090B] divide-y divide-white/[0.08]">
           <div className="px-3.5 py-2 flex items-center justify-between text-[11.5px] text-[#7C8391]">
-            <span>Order split</span>
-            <span>{mode === 'dca' ? 'Total / Cycle' : 'Est. shares'}</span>
+            <span>Split</span>
+            <span>{mode === 'dca' ? 'Each buy' : 'Est. shares'}</span>
           </div>
           {legBreakdown.map((leg) => {
             const clean = getCleanAssetDisplay(leg.asset);
@@ -716,11 +747,11 @@ export function BasketDetailView({ id }: { id: string }) {
                           <ExternalLink className="w-2.5 h-2.5" />
                         </a>
                       ) : status.state === 'error' ? (
-                        <span className="text-[#FF453A]" title={status.error}>
+                        <span className="text-[#FF3B5C]" title={status.error}>
                           Failed
                         </span>
                       ) : (
-                        <span className="text-[#FF4F00] inline-flex items-center gap-1 capitalize">
+                        <span className="text-[#FF7A00] inline-flex items-center gap-1 capitalize">
                           <Loader2 className="w-2.5 h-2.5 animate-spin" />
                           {status.state}...
                         </span>
@@ -740,26 +771,23 @@ export function BasketDetailView({ id }: { id: string }) {
         </div>
 
         {dcaBelowMin && (
-          <div className="px-3.5 py-2.5 border border-[#FF453A]/40 bg-[#FF453A]/10 flex items-start gap-2 text-[12px] text-[#FF453A]">
+          <div className="px-3.5 py-2.5 border border-[#FF3B5C]/40 bg-[#FF3B5C]/10 flex items-start gap-2 text-[12px] text-[#FF3B5C]">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>
-              Each DCA leg needs at least ${MIN_DCA_PER_LEG_USDC} USDC on Jupiter Recurring. Minimum total for this basket: ${dcaMinTotalRequired.toLocaleString('en-US')}.
+              Min ${dcaMinTotalRequired.toLocaleString('en-US')} USDC (${MIN_DCA_PER_LEG_USDC}/asset).
             </span>
           </div>
         )}
 
         {execError && (
-          <div className="px-3.5 py-2.5 border border-[#FF453A]/40 bg-[#FF453A]/10 text-[12px] text-[#FF453A]">
+          <div className="px-3.5 py-2.5 border border-[#FF3B5C]/40 bg-[#FF3B5C]/10 text-[12px] text-[#FF3B5C]">
             {execError}
           </div>
         )}
 
-        <div className="flex items-start gap-2 text-[12px] text-[#A1A7B3] leading-relaxed">
-          <ShieldCheck className="w-4 h-4 text-[#00DC82] shrink-0 mt-0.5" />
-          <span>
-            0% Ravee fee. Self-custodial SPL tokens settled directly into your wallet via{' '}
-            {signAllTransactions ? 'single batch approval' : 'Jupiter on Solana'}.
-          </span>
+        <div className="flex items-center gap-2 text-[12px] text-[#7C8391]">
+          <ShieldCheck className="w-3.5 h-3.5 text-[#00DC82] shrink-0" />
+          <span>0% fee · Via Jupiter</span>
         </div>
 
         <button
@@ -771,13 +799,13 @@ export function BasketDetailView({ id }: { id: string }) {
           {executing ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Executing {basket.legs.length} Legs...</span>
+              <span>Buying {basket.legs.length} assets...</span>
             </>
           ) : !connected ? (
-            <span>Connect Wallet to {mode === 'dca' ? 'DCA Basket' : 'Buy Basket'}</span>
+            <span>Connect wallet to {mode === 'dca' ? 'start auto-buy' : 'buy basket'}</span>
           ) : mode === 'dca' ? (
             <>
-              <span>Start Basket DCA · ${validAmount.toLocaleString('en-US')}</span>
+              <span>Start Auto-Buy · ${validAmount.toLocaleString('en-US')}</span>
               <ArrowUpRight className="w-4 h-4" />
             </>
           ) : (
@@ -801,10 +829,6 @@ export function BasketDetailView({ id }: { id: string }) {
         >
           <ArrowLeft className="w-4 h-4 shrink-0" />
           <span>Baskets</span>
-          <span className="hidden sm:inline text-white/25">/</span>
-          <span className="hidden sm:inline text-[#FF4F00] font-semibold capitalize">
-            {basket.kind}
-          </span>
         </Link>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -818,15 +842,15 @@ export function BasketDetailView({ id }: { id: string }) {
             }
             className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[12.5px] font-semibold cursor-pointer"
           >
-            <Terminal className="w-3.5 h-3.5 text-[#FF4F00]" />
-            <span className="hidden sm:inline">Ask Copilot</span>
+            <Terminal className="w-3.5 h-3.5 text-[#FF7A00]" />
+            <span className="hidden sm:inline">Ask Ravee</span>
           </button>
 
           {isOwnerCustom && (
             <button
               type="button"
               onClick={() => void handleDelete()}
-              className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[12.5px] font-semibold text-[#FF453A] border-[#FF453A]/35 hover:border-[#FF453A] cursor-pointer"
+              className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[12.5px] font-semibold text-[#FF3B5C] border-[#FF3B5C]/35 hover:border-[#FF3B5C] cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Delete</span>
@@ -866,22 +890,24 @@ export function BasketDetailView({ id }: { id: string }) {
                     className={`px-1.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wider border ${
                       basket.kind === 'custom'
                         ? 'border-[#00DC82]/40 bg-[#00DC82]/10 text-[#00DC82]'
-                        : 'border-[#FF4F00]/40 bg-[#FF4F00]/10 text-[#FF4F00]'
+                        : 'border-[#FF7A00]/40 bg-[#FF7A00]/10 text-[#FF7A00]'
                     }`}
                   >
                     {basket.kind === 'custom' ? 'Custom Basket' : 'Curated Basket'}
                   </span>
                   <span className="text-[12px] text-[#7C8391] tabular-nums">
-                    {basket.legs.length} Solana RWAs · Base-100 Index · Open 24/7
+                    {basket.legs.length} assets
                   </span>
                 </div>
 
                 <h1 className="font-pixel text-[26px] sm:text-[32px] font-bold tracking-[-0.02em] leading-[1.1] text-[#F5F5F7]">
                   {basket.name}
                 </h1>
-                <p className="text-[13.5px] text-[#A1A7B3] mt-1.5 max-w-[60ch] leading-relaxed">
-                  {basket.description}
-                </p>
+                {basket.description && (
+                  <p className="text-[13.5px] text-[#A1A7B3] mt-1.5 max-w-[60ch] leading-relaxed">
+                    {basket.description}
+                  </p>
+                )}
               </div>
 
               <div className="sm:text-right tabular-nums shrink-0">
@@ -891,7 +917,7 @@ export function BasketDetailView({ id }: { id: string }) {
                 <div className="mt-2.5 flex sm:justify-end items-center gap-2 text-[14.5px]">
                   <span
                     className={`font-semibold inline-flex items-center gap-1 ${
-                      displayStats.isUp ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                      displayStats.isUp ? 'text-[#00DC82]' : 'text-[#FF3B5C]'
                     }`}
                   >
                     <span aria-hidden="true" className="text-[9px]">
@@ -931,9 +957,9 @@ export function BasketDetailView({ id }: { id: string }) {
                         liveSignals.tone === 'bullish'
                           ? 'text-[#00DC82]'
                           : liveSignals.tone === 'bearish'
-                            ? 'text-[#FF453A]'
+                            ? 'text-[#FF3B5C]'
                             : liveSignals.tone === 'oversold'
-                              ? 'text-[#FF4F00]'
+                              ? 'text-[#FF7A00]'
                               : 'text-[#F5F5F7]'
                       }`}
                     >
@@ -946,9 +972,9 @@ export function BasketDetailView({ id }: { id: string }) {
                           liveSignals.tone === 'bullish'
                             ? 'bg-[#00DC82]'
                             : liveSignals.tone === 'bearish'
-                              ? 'bg-[#FF453A]'
+                              ? 'bg-[#FF3B5C]'
                               : liveSignals.tone === 'oversold'
-                                ? 'bg-[#FF4F00]'
+                                ? 'bg-[#FF7A00]'
                                 : 'bg-[#F5F5F7]';
                         return (
                           <span
@@ -971,9 +997,9 @@ export function BasketDetailView({ id }: { id: string }) {
                       chip.tone === 'up'
                         ? 'border-[#00DC82]/35 bg-[#00DC82]/10 text-[#00DC82]'
                         : chip.tone === 'down'
-                          ? 'border-[#FF453A]/35 bg-[#FF453A]/10 text-[#FF453A]'
+                          ? 'border-[#FF3B5C]/35 bg-[#FF3B5C]/10 text-[#FF3B5C]'
                           : chip.tone === 'accent'
-                            ? 'border-[#FF4F00]/45 bg-[#FF4F00]/10 text-[#FF4F00]'
+                            ? 'border-[#FF7A00]/45 bg-[#FF7A00]/10 text-[#FF7A00]'
                             : 'border-white/[0.16] text-[#A1A7B3]';
 
                     return (
@@ -1009,7 +1035,7 @@ export function BasketDetailView({ id }: { id: string }) {
                             style={{ width: `${Math.min(100, Math.max(0, technicals.range_52w_pct))}%` }}
                           />
                           <span
-                            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[6px] h-[12px] bg-[#FF4F00]"
+                            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[6px] h-[12px] bg-[#FF7A00]"
                             style={{ left: `${Math.min(100, Math.max(0, technicals.range_52w_pct))}%` }}
                           />
                         </>
@@ -1037,7 +1063,7 @@ export function BasketDetailView({ id }: { id: string }) {
                             technicals.rsi_signal === 'Oversold'
                               ? 'text-[#00DC82]'
                               : technicals.rsi_signal === 'Overbought'
-                                ? 'text-[#FF4F00]'
+                                ? 'text-[#FF7A00]'
                                 : 'text-[#A1A7B3]'
                           }`}
                         >
@@ -1051,7 +1077,7 @@ export function BasketDetailView({ id }: { id: string }) {
                         aria-hidden="true"
                       />
                       <span
-                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[5px] h-[10px] bg-[#FF4F00]"
+                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[5px] h-[10px] bg-[#FF7A00]"
                         style={{ left: `${Math.min(100, Math.max(0, technicals.rsi_14))}%` }}
                       />
                     </div>
@@ -1068,7 +1094,7 @@ export function BasketDetailView({ id }: { id: string }) {
                 ) : technicals?.trend_label ? (
                   <div
                     className={`text-[15px] font-semibold ${
-                      technicals.trend_positive ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                      technicals.trend_positive ? 'text-[#00DC82]' : 'text-[#FF3B5C]'
                     }`}
                   >
                     {technicals.trend_label}
@@ -1091,7 +1117,7 @@ export function BasketDetailView({ id }: { id: string }) {
                       <span
                         className={`text-[12px] font-semibold ${
                           technicals.volatility_label === 'High'
-                            ? 'text-[#FF4F00]'
+                            ? 'text-[#FF7A00]'
                             : technicals.volatility_label === 'Low'
                               ? 'text-[#00DC82]'
                               : 'text-[#A1A7B3]'
@@ -1117,7 +1143,7 @@ export function BasketDetailView({ id }: { id: string }) {
                       ? 'text-[#7C8391]'
                       : technicals.return_1y >= 0
                         ? 'text-[#00DC82]'
-                        : 'text-[#FF453A]'
+                        : 'text-[#FF3B5C]'
                   }`}
                 >
                   {technicalsLoading ? '…' : formatPercent(technicals?.return_1y)}
@@ -1132,7 +1158,7 @@ export function BasketDetailView({ id }: { id: string }) {
                       ? 'text-[#7C8391]'
                       : technicals.return_30d >= 0
                         ? 'text-[#00DC82]'
-                        : 'text-[#FF453A]'
+                        : 'text-[#FF3B5C]'
                   }`}
                 >
                   {technicalsLoading ? '…' : formatPercent(technicals?.return_30d)}
@@ -1143,7 +1169,7 @@ export function BasketDetailView({ id }: { id: string }) {
                 <div className="text-[12.5px] text-[#7C8391] mb-1">7D return</div>
                 <div
                   className={`text-[15px] font-semibold tabular-nums ${
-                    (basket.change_7d ?? 0) >= 0 ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                    (basket.change_7d ?? 0) >= 0 ? 'text-[#00DC82]' : 'text-[#FF3B5C]'
                   }`}
                 >
                   {formatPercent(basket.change_7d)}
@@ -1151,7 +1177,7 @@ export function BasketDetailView({ id }: { id: string }) {
               </div>
 
               <div className="p-5 sm:px-6">
-                <div className="text-[12.5px] text-[#7C8391] mb-1">Combined 24h vol</div>
+                <div className="text-[12.5px] text-[#7C8391] mb-1">24h volume</div>
                 <div className="text-[15px] font-semibold tabular-nums text-[#F5F5F7]">
                   {formatCompactUsd(combinedVolume24h)}
                 </div>
@@ -1164,12 +1190,8 @@ export function BasketDetailView({ id }: { id: string }) {
             <div className="px-5 sm:px-8 py-4 te-panel-header flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="font-pixel text-[15px] font-bold text-[#F5F5F7]">
-                  Basket composition
+                  Inside this basket
                 </h2>
-                <p className="text-[12.5px] text-[#7C8391] mt-0.5 tabular-nums">
-                  Weighted pool depth {formatCompactUsd(basket.avg_liquidity_usd)} · Thinnest leg{' '}
-                  {formatCompactUsd(basket.min_liquidity_usd)}
-                </p>
               </div>
 
               <div className="flex items-center gap-3 flex-wrap text-[12px] tabular-nums">
@@ -1212,7 +1234,7 @@ export function BasketDetailView({ id }: { id: string }) {
                     <th className="py-3 px-3 text-right font-medium">Price</th>
                     <th className="py-3 px-3 text-right font-medium">24h</th>
                     <th className="py-3 px-5 sm:px-8 text-right font-medium hidden sm:table-cell">
-                      DEX Depth
+                      Liquidity
                     </th>
                   </tr>
                 </thead>
@@ -1238,7 +1260,7 @@ export function BasketDetailView({ id }: { id: string }) {
                             />
                             <div className="min-w-0">
                               <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-[14.5px] font-semibold text-[#F5F5F7] group-hover:text-[#FF4F00] transition-colors truncate">
+                                <span className="text-[14.5px] font-semibold text-[#F5F5F7] group-hover:text-[#FF7A00] transition-colors truncate">
                                   {clean.displayName}
                                 </span>
                                 {isTopDriver && (
@@ -1247,7 +1269,7 @@ export function BasketDetailView({ id }: { id: string }) {
                                   </span>
                                 )}
                                 {isBiggestDrag && (
-                                  <span className="px-1.5 py-0.5 bg-[#FF453A]/12 border border-[#FF453A]/35 text-[#FF453A] text-[10.5px] font-semibold">
+                                  <span className="px-1.5 py-0.5 bg-[#FF3B5C]/12 border border-[#FF3B5C]/35 text-[#FF3B5C] text-[10.5px] font-semibold">
                                     Biggest drag
                                   </span>
                                 )}
@@ -1259,7 +1281,7 @@ export function BasketDetailView({ id }: { id: string }) {
                           </div>
                         </td>
                         <td className="py-3.5 px-3 text-right tabular-nums">
-                          <span className="font-pixel text-[14px] font-bold text-[#FF4F00]">
+                          <span className="font-pixel text-[14px] font-bold text-[#FF7A00]">
                             {leg.weight_pct.toFixed(0)}%
                           </span>
                         </td>
@@ -1307,7 +1329,7 @@ export function BasketDetailView({ id }: { id: string }) {
               </div>
             ) : predictions.length === 0 ? (
               <div className="px-6 py-7 text-[13px] text-[#7C8391]">
-                No active Solana prediction markets found for {basket.name}.
+                None live.
               </div>
             ) : (
               <div className="divide-y divide-white/[0.08]">
@@ -1320,24 +1342,21 @@ export function BasketDetailView({ id }: { id: string }) {
 
           {/* Latest News */}
           <div>
-            <div className="px-5 sm:px-6 py-3.5 te-panel-header flex items-center justify-between">
-              <h3 className="font-pixel text-[14px] font-bold text-[#F5F5F7]">
-                Latest news
-              </h3>
-              <span className="text-[12px] text-[#7C8391] truncate max-w-[140px]">
-                {basket.name}
-              </span>
-            </div>
+              <div className="px-5 sm:px-6 py-3.5 te-panel-header flex items-center justify-between">
+                <h3 className="font-pixel text-[14px] font-bold text-[#F5F5F7]">
+                  Latest news
+                </h3>
+              </div>
 
-            {newsLoading ? (
-              <div className="p-6 space-y-4">
-                <div className="h-12 ravee-skeleton" />
-                <div className="h-12 ravee-skeleton" />
-              </div>
-            ) : newsItems.length === 0 ? (
-              <div className="px-6 py-7 text-[13px] text-[#7C8391]">
-                No recent headlines found for constituents of {basket.name}.
-              </div>
+              {newsLoading ? (
+                <div className="p-6 space-y-4">
+                  <div className="h-12 ravee-skeleton" />
+                  <div className="h-12 ravee-skeleton" />
+                </div>
+              ) : newsItems.length === 0 ? (
+                <div className="px-6 py-7 text-[13px] text-[#7C8391]">
+                  No recent news.
+                </div>
             ) : (
               <div className="divide-y divide-white/[0.08]">
                 {newsItems.map((item) => (
@@ -1348,7 +1367,7 @@ export function BasketDetailView({ id }: { id: string }) {
                     rel="noopener noreferrer"
                     className="block px-5 sm:px-6 py-4 hover:bg-[#0B0C0E] transition-colors group"
                   >
-                    <div className="text-[14px] font-medium text-[#F5F5F7] group-hover:text-[#FF4F00] leading-snug transition-colors mb-2 line-clamp-3">
+                    <div className="text-[14px] font-medium text-[#F5F5F7] group-hover:text-[#FF7A00] leading-snug transition-colors mb-2 line-clamp-3">
                       {item.title}
                     </div>
                     <div className="flex items-center justify-between text-[12px] text-[#7C8391]">
@@ -1381,7 +1400,7 @@ export function BasketDetailView({ id }: { id: string }) {
             </span>
             <span
               className={`text-[12px] font-semibold ${
-                (basket.change_24h ?? 0) >= 0 ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                (basket.change_24h ?? 0) >= 0 ? 'text-[#00DC82]' : 'text-[#FF3B5C]'
               }`}
             >
               {formatPercent(basket.change_24h)}

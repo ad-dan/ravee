@@ -131,6 +131,7 @@ async function cgFetch<T>(path: string, attempts = 3): Promise<T> {
           accept: 'application/json',
           'x-cg-pro-api-key': env.COINGECKO_API_KEY,
         },
+        signal: AbortSignal.timeout(12_000),
       });
 
       if (res.status === 429 || res.status >= 500) {

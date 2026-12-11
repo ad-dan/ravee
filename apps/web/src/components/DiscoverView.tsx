@@ -54,6 +54,7 @@ import {
   CategoryIcon,
   ChangePill,
   HardwareEmptyState,
+  PriceFlash,
 } from './ui/Primitives';
 
 type SortKey =
@@ -136,7 +137,12 @@ export function DiscoverView() {
     staleTime: 120_000,
   });
 
-  const { data: allAssets = [], isLoading: assetsLoading } = useQuery({
+  const {
+    data: allAssets = [],
+    isLoading: assetsLoading,
+    isError: assetsError,
+    refetch: refetchAssets,
+  } = useQuery({
     queryKey: ['ravee-assets', 'all'],
     queryFn: () => fetchAssets({ limit: 300 }),
     staleTime: 120_000,
@@ -149,7 +155,7 @@ export function DiscoverView() {
   });
 
   const { data: baskets = [], isLoading: basketsLoading } = useQuery({
-    queryKey: ['ravee-baskets', 'featured'],
+    queryKey: ['ravee-baskets', 'anon'],
     queryFn: () => fetchBaskets(),
     staleTime: 120_000,
   });
@@ -399,9 +405,9 @@ export function DiscoverView() {
   const renderSortIcon = (col: SortKey) => {
     if (sortBy !== col) return <ArrowUpDown className="w-3.5 h-3.5 opacity-55" />;
     return sortDir === 'desc' ? (
-      <ArrowDown className="w-3.5 h-3.5 text-[#FF4F00]" />
+      <ArrowDown className="w-3.5 h-3.5 text-[#FF7A00]" />
     ) : (
-      <ArrowUp className="w-3.5 h-3.5 text-[#FF4F00]" />
+      <ArrowUp className="w-3.5 h-3.5 text-[#FF7A00]" />
     );
   };
 
@@ -421,7 +427,7 @@ export function DiscoverView() {
             onClick={() =>
               setTickerMode((m) => (m === 'movers' ? 'gainers' : 'movers'))
             }
-            title="Switch ticker feed between Top Movers and Top Gainers"
+            title="Switch between Top Movers and Top Gainers"
             className="px-3.5 sm:px-5 border-r border-white/[0.11] bg-[#0B0C0E] hover:bg-[#111317] flex items-center gap-2 shrink-0 z-10 cursor-pointer transition-colors"
           >
             <span className="w-2 h-2 rounded-full bg-[#00DC82] te-led-pulse" />
@@ -443,7 +449,7 @@ export function DiscoverView() {
                     href={`/asset/${getAssetRouteSlug(g.primary)}`}
                     className="h-[40px] px-4 border-r border-white/[0.08] inline-flex items-center gap-2.5 text-[12.5px] tabular-nums hover:bg-[#111317] transition-colors group shrink-0"
                   >
-                    <span className="font-semibold text-[#F5F5F7] group-hover:text-[#FF4F00] transition-colors uppercase">
+                    <span className="font-semibold text-[#F5F5F7] group-hover:text-[#FF7A00] transition-colors uppercase">
                       {ticker}
                     </span>
                     <span className="text-[#A1A7B3]">
@@ -451,7 +457,7 @@ export function DiscoverView() {
                     </span>
                     <span
                       className={`inline-flex items-center gap-0.5 font-semibold ${
-                        up ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                        up ? 'text-[#00DC82]' : 'text-[#FF3B5C]'
                       }`}
                     >
                       <span aria-hidden="true" className="text-[8px]">
@@ -478,7 +484,7 @@ export function DiscoverView() {
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="text-[#7C8391]">DEX depth</span>
+            <span className="text-[#7C8391]">Liquidity</span>
             <span className="text-[#F5F5F7] font-semibold">
               {overviewLoading ? '…' : formatCompactUsd(overview?.total_dex_liquidity)}
             </span>
@@ -486,7 +492,7 @@ export function DiscoverView() {
 
           <div className="hidden sm:flex items-center gap-2">
             <span className="text-[#7C8391]">Markets</span>
-            <span className="text-[#FF4F00] font-semibold">
+            <span className="text-[#FF7A00] font-semibold">
               {allGroups.length > 0 ? `${allGroups.length} live` : 'Live'}
             </span>
           </div>
@@ -495,13 +501,11 @@ export function DiscoverView() {
             <div className="hidden xl:flex items-center gap-2 pl-4 border-l border-white/[0.11]">
               <span
                 className={`w-2 h-2 rounded-full ${
-                  clock.nyseOpen ? 'bg-[#00DC82]' : 'bg-[#FF4F00]'
+                  clock.nyseOpen ? 'bg-[#00DC82]' : 'bg-[#FF7A00]'
                 }`}
               />
               <span className="text-[#A1A7B3]">
-                {clock.nyseOpen
-                  ? 'NYSE open · Solana 24/7'
-                  : 'NYSE after hours · Solana 24/7'}
+                {clock.nyseOpen ? 'NYSE open' : 'NYSE after hours'}
               </span>
             </div>
           )}
@@ -513,8 +517,8 @@ export function DiscoverView() {
             onClick={openCommandPalette}
             className="inline-flex items-center gap-3 px-3.5 py-1.5 te-dashed-slot text-[13px] text-[#A1A7B3] hover:text-[#F5F5F7] cursor-pointer"
           >
-            <Search className="w-3.5 h-3.5 text-[#FF4F00]" />
-            <span>Search all markets</span>
+            <Search className="w-3.5 h-3.5 text-[#FF7A00]" />
+            <span>Search</span>
             <span className="te-keycap">⌘K</span>
           </button>
 
@@ -523,13 +527,13 @@ export function DiscoverView() {
             onClick={() =>
               openCopilot({
                 initialPrompt:
-                  'Summarize today’s biggest Solana RWA moves and best execution spreads.',
+                  "Summarize today's biggest price moves and price gaps.",
               })
             }
             className="te-btn-outline inline-flex items-center gap-2 px-3.5 py-1.5 text-[13px] font-semibold cursor-pointer"
           >
-            <Terminal className="w-3.5 h-3.5 text-[#FF4F00]" />
-            <span>Ask Copilot</span>
+            <Terminal className="w-3.5 h-3.5 text-[#FF7A00]" />
+            <span>Ask Ravee</span>
             <span className="te-keycap">⌘J</span>
           </button>
         </div>
@@ -566,14 +570,14 @@ export function DiscoverView() {
                       {active && (
                         <span
                           aria-hidden="true"
-                          className="absolute top-0 inset-x-0 h-[2.5px] bg-[#FF4F00]"
+                          className="absolute top-0 inset-x-0 h-[2.5px] bg-[#FF7A00]"
                         />
                       )}
                       <span>{label}</span>
                       {chg !== null && (
                         <span
                           className={`text-[12px] tabular-nums ${
-                            up ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                            up ? 'text-[#00DC82]' : 'text-[#FF3B5C]'
                           }`}
                         >
                           {formatPercent(chg)}
@@ -620,7 +624,7 @@ export function DiscoverView() {
                           href={`/asset/${getAssetRouteSlug(heroAsset)}`}
                           className="group inline-flex items-baseline gap-2 min-w-0"
                         >
-                          <h1 className="font-pixel text-[22px] sm:text-[28px] font-bold tracking-[-0.02em] leading-[1.1] text-[#F5F5F7] group-hover:text-[#FF4F00] transition-colors">
+                          <h1 className="font-pixel text-[22px] sm:text-[28px] font-bold tracking-[-0.02em] leading-[1.1] text-[#F5F5F7] group-hover:text-[#FF7A00] transition-colors">
                             {heroClean.displayName}
                           </h1>
                           <span className="text-[13.5px] font-semibold text-[#7C8391] uppercase">
@@ -636,12 +640,13 @@ export function DiscoverView() {
                               ? `Remove ${heroClean.displayName} from watchlist`
                               : `Add ${heroClean.displayName} to watchlist`
                           }
-                          className="p-1.5 border border-white/[0.14] hover:border-[#FF4F00] bg-[#0B0C0E] text-[#A1A7B3] hover:text-[#FF4F00] transition-colors cursor-pointer"
+                          className="te-press p-1.5 border border-white/[0.14] hover:border-[#FF7A00] bg-[#0B0C0E] text-[#A1A7B3] hover:text-[#FF7A00] cursor-pointer"
                         >
                           <Star
+                            key={isWatched(heroAsset.coingecko_id) ? 'on' : 'off'}
                             className={`w-3.5 h-3.5 ${
                               isWatched(heroAsset.coingecko_id)
-                                ? 'fill-[#FF4F00] text-[#FF4F00]'
+                                ? 'fill-[#FF7A00] text-[#FF7A00] te-star-pop'
                                 : ''
                             }`}
                           />
@@ -649,12 +654,12 @@ export function DiscoverView() {
                       </div>
 
                       <p className="text-[13px] text-[#A1A7B3] mt-0.5">
-                        {CATEGORY_META[heroAsset.category].label} · Deepest Solana pool via{' '}
+                        {CATEGORY_META[heroAsset.category].label} ·{' '}
                         <span className="text-[#F5F5F7] font-medium">
                           {heroClean.providerShort}
                         </span>
                         {heroGroup && heroGroup.providers.length > 1
-                          ? ` (${heroGroup.providers.length} providers)`
+                          ? ` · ${heroGroup.providers.length} issuers`
                           : ''}
                       </p>
                     </div>
@@ -662,12 +667,19 @@ export function DiscoverView() {
 
                   <div className="sm:text-right tabular-nums shrink-0">
                     <div className="font-pixel text-[34px] sm:text-[44px] font-bold tracking-[-0.03em] leading-none text-[#F5F5F7]">
-                      {formatPrice(heroDisplay.price)}
+                      {heroScrub ? (
+                        formatPrice(heroDisplay.price)
+                      ) : (
+                        <PriceFlash
+                          value={heroDisplay.price}
+                          formatted={formatPrice(heroDisplay.price)}
+                        />
+                      )}
                     </div>
                     <div className="mt-1.5 flex sm:justify-end items-center gap-2 text-[13.5px]">
                       <span
                         className={`font-semibold inline-flex items-center gap-1 ${
-                          heroDisplay.isUp ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                          heroDisplay.isUp ? 'text-[#00DC82]' : 'text-[#FF3B5C]'
                         }`}
                       >
                         <span aria-hidden="true" className="text-[9px]">
@@ -692,6 +704,20 @@ export function DiscoverView() {
                   heightClass="h-[180px] sm:h-[205px]"
                 />
               </>
+            ) : assetsError ? (
+              <HardwareEmptyState
+                variant="signal"
+                title="Could not load live markets"
+                action={
+                  <button
+                    type="button"
+                    onClick={() => void refetchAssets()}
+                    className="te-btn-orange px-5 py-2.5 text-[13px] font-bold cursor-pointer"
+                  >
+                    Try again
+                  </button>
+                }
+              />
             ) : (
               <div className="h-[280px] flex flex-col justify-between py-2">
                 <div className="flex justify-between gap-4">
@@ -706,18 +732,18 @@ export function DiscoverView() {
 
         {/* Right: Hottest News (Compact, Matches Hero Height) */}
         <aside className="xl:col-span-4 border-t xl:border-t-0 xl:border-l border-white/[0.11] flex flex-col bg-[#060607]">
-          <div className="px-5 py-3 bg-[#0B0C0E] border-b border-white/[0.11] border-l-[3px] border-l-[#FF4F00] flex items-center justify-between gap-2">
+          <div className="px-5 py-3 bg-[#0B0C0E] border-b border-white/[0.11] border-l-[3px] border-l-[#FF7A00] flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Flame className="w-4 h-4 text-[#FF4F00]" />
+              <Flame className="w-4 h-4 text-[#FF7A00]" />
               <h2 className="font-pixel text-[14px] font-bold text-[#F5F5F7]">
-                Hottest news
+                Top news
               </h2>
             </div>
             <Link
-              href="/pulse"
-              className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#FF4F00] hover:underline"
+              href="/news"
+              className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#FF7A00] hover:underline"
             >
-              <span>All pulse</span>
+              <span>All news</span>
               <ArrowUpRight className="w-3.5 h-3.5" />
             </Link>
           </div>
@@ -730,12 +756,7 @@ export function DiscoverView() {
             </div>
           ) : hottestNews.length === 0 ? (
             <div className="px-5 py-10 text-center text-[13px] text-[#7C8391] flex-1 flex items-center justify-center">
-              <span>
-                No live headlines right now.{' '}
-                <Link href="/pulse" className="text-[#FF4F00] hover:underline">
-                  Open Pulse wire
-                </Link>
-              </span>
+              <span>No news yet.</span>
             </div>
           ) : (
             <div className="divide-y divide-white/[0.06] flex-1">
@@ -744,7 +765,7 @@ export function DiscoverView() {
                 const source =
                   typeof metrics.source === 'string' && metrics.source
                     ? metrics.source
-                    : 'Market Wire';
+                    : 'News';
                 const url = typeof metrics.url === 'string' ? metrics.url : null;
                 const sentiment =
                   typeof metrics.sentiment === 'string' ? metrics.sentiment : null;
@@ -770,26 +791,26 @@ export function DiscoverView() {
                             className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                               sentiment === 'bullish'
                                 ? 'bg-[#00DC82]'
-                                : 'bg-[#FF453A]'
+                                : 'bg-[#FF3B5C]'
                             }`}
                           />
                         )}
-                        <span className="font-semibold text-[#FF4F00] truncate">
+                        <span className="font-semibold text-[#FF7A00] truncate">
                           {source}
                         </span>
                         {item.severity === 'high' && (
-                          <span className="px-1.5 py-0.5 bg-[#FF453A]/12 border border-[#FF453A]/30 text-[#FF453A] text-[10px] font-semibold shrink-0">
+                          <span className="px-1.5 py-0.5 bg-[#FF3B5C]/12 border border-[#FF3B5C]/30 text-[#FF3B5C] text-[10px] font-semibold shrink-0">
                             Hot
                           </span>
                         )}
                       </div>
                       <span className="text-[#7C8391] tabular-nums shrink-0 inline-flex items-center gap-1">
                         {formatNewsAge(item.created_at)}
-                        <ArrowUpRight className="w-3 h-3 opacity-60 group-hover:opacity-100 group-hover:text-[#FF4F00] transition-opacity" />
+                        <ArrowUpRight className="w-3 h-3 opacity-60 group-hover:opacity-100 group-hover:text-[#FF7A00] transition-opacity" />
                       </span>
                     </div>
 
-                    <h3 className="text-[13.5px] font-semibold text-[#F5F5F7] group-hover:text-[#FF4F00] transition-colors leading-snug line-clamp-2">
+                    <h3 className="text-[13.5px] font-semibold text-[#F5F5F7] group-hover:text-[#FF7A00] transition-colors leading-snug line-clamp-2">
                       {item.title}
                     </h3>
                   </>
@@ -810,7 +831,7 @@ export function DiscoverView() {
                         {body}
                       </a>
                     ) : (
-                      <Link href="/pulse" className="block">
+                      <Link href="/news" className="block">
                         {body}
                       </Link>
                     )}
@@ -824,7 +845,7 @@ export function DiscoverView() {
                             <Link
                               key={a.coingecko_id}
                               href={`/asset/${getAssetRouteSlug(a)}`}
-                              className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-[#08090B] border border-white/[0.12] hover:border-[#FF4F00] text-[11px] tabular-nums transition-colors"
+                              className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-[#08090B] border border-white/[0.12] hover:border-[#FF7A00] text-[11px] tabular-nums transition-colors"
                             >
                               <span className="font-semibold text-[#F5F5F7]">
                                 {clean.displaySymbol}
@@ -832,7 +853,7 @@ export function DiscoverView() {
                               {a.price_change_24h !== null && (
                                 <span
                                   className={`font-semibold ${
-                                    up ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                                    up ? 'text-[#00DC82]' : 'text-[#FF3B5C]'
                                   }`}
                                 >
                                   {formatPercent(a.price_change_24h)}
@@ -855,20 +876,17 @@ export function DiscoverView() {
       <section aria-label="Featured RWA baskets" className="border-b border-white/[0.11] bg-[#060607]">
         <div className="px-4 sm:px-6 py-2.5 bg-[#0B0C0E] border-b border-white/[0.11] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Layers className="w-4 h-4 text-[#FF4F00] shrink-0" />
+            <Layers className="w-4 h-4 text-[#FF7A00] shrink-0" />
             <h2 className="font-pixel text-[13.5px] font-bold text-[#F5F5F7] whitespace-nowrap">
               Featured baskets
             </h2>
-            <span className="hidden sm:inline text-[12px] text-[#7C8391] truncate">
-              · One-click buy or DCA into weighted RWA themes
-            </span>
           </div>
 
           <Link
             href="/baskets"
-            className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#FF4F00] hover:underline whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#FF7A00] hover:underline whitespace-nowrap shrink-0"
           >
-            <span>All baskets &amp; builder</span>
+            <span>All baskets</span>
             <ArrowUpRight className="w-3.5 h-3.5" />
           </Link>
         </div>
@@ -893,14 +911,14 @@ export function DiscoverView() {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="font-pixel text-[15px] font-bold text-[#F5F5F7] group-hover:text-[#FF4F00] transition-colors truncate">
+                      <div className="font-pixel text-[15px] font-bold text-[#F5F5F7] group-hover:text-[#FF7A00] transition-colors truncate">
                         {basket.name}
                       </div>
                       <div className="text-[11.5px] text-[#7C8391] truncate mt-0.5">
                         {basket.legs.length} assets · 7D{' '}
                         <span
                           className={`font-semibold tabular-nums ${
-                            up7d ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                            up7d ? 'text-[#00DC82]' : 'text-[#FF3B5C]'
                           }`}
                         >
                           {basket.change_7d !== null ? formatPercent(basket.change_7d) : '—'}
@@ -925,7 +943,7 @@ export function DiscoverView() {
 
                   <div className="flex items-center justify-between text-[11.5px] text-[#7C8391] pt-1">
                     <span className="truncate">{basket.tagline}</span>
-                    <ArrowUpRight className="w-3.5 h-3.5 shrink-0 text-[#7C8391] group-hover:text-[#FF4F00] transition-colors" />
+                    <ArrowUpRight className="w-3.5 h-3.5 shrink-0 text-[#7C8391] group-hover:text-[#FF7A00] transition-colors" />
                   </div>
                 </Link>
               );
@@ -979,25 +997,25 @@ export function DiscoverView() {
                     {active && (
                       <span
                         aria-hidden="true"
-                        className="absolute bottom-0 inset-x-0 h-[2.5px] bg-[#FF4F00]"
+                        className="absolute bottom-0 inset-x-0 h-[2.5px] bg-[#FF7A00]"
                       />
                     )}
                     {cat === 'watchlist' ? (
                       <Star
                         className={`w-3.5 h-3.5 ${
-                          active ? 'fill-[#FF4F00] text-[#FF4F00]' : 'text-[#7C8391]'
+                          active ? 'fill-[#FF7A00] text-[#FF7A00]' : 'text-[#7C8391]'
                         }`}
                       />
                     ) : (
                       <CategoryIcon
                         category={cat}
-                        className={`w-4 h-4 ${active ? 'text-[#FF4F00]' : 'text-[#7C8391]'}`}
+                        className={`w-4 h-4 ${active ? 'text-[#FF7A00]' : 'text-[#7C8391]'}`}
                       />
                     )}
                     <span>{label}</span>
                     <span
                       className={`tabular-nums text-[12px] ${
-                        active ? 'text-[#FF4F00]' : 'text-[#7C8391]'
+                        active ? 'text-[#FF7A00]' : 'text-[#7C8391]'
                       }`}
                     >
                       {count}
@@ -1029,7 +1047,7 @@ export function DiscoverView() {
                 }}
                 className={`px-3 py-1.5 text-[12px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                   sortBy === 'volume_24h' && sortDir === 'desc'
-                    ? 'bg-[#FF4F00] text-[#060607]'
+                    ? 'bg-[#FF7A00] text-[#060607]'
                     : 'bg-[#0B0C0E] text-[#A1A7B3] hover:text-[#F5F5F7]'
                 }`}
               >
@@ -1057,7 +1075,7 @@ export function DiscoverView() {
                 }}
                 className={`px-3 py-1.5 text-[12px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                   sortBy === 'price_change_24h' && sortDir === 'asc'
-                    ? 'bg-[#FF453A] text-[#060607]'
+                    ? 'bg-[#FF3B5C] text-[#060607]'
                     : 'bg-[#0B0C0E] text-[#A1A7B3] hover:text-[#F5F5F7]'
                 }`}
               >
@@ -1075,7 +1093,7 @@ export function DiscoverView() {
                     : 'bg-[#0B0C0E] text-[#A1A7B3] hover:text-[#F5F5F7]'
                 }`}
               >
-                DEX depth
+                Liquidity
               </button>
             </div>
 
@@ -1086,7 +1104,7 @@ export function DiscoverView() {
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Filter ticker or name..."
+                  placeholder="Search..."
                   aria-label="Filter markets"
                   className="w-full min-h-[38px] pl-9 pr-8 py-1.5 te-dashed-slot text-[13px] text-[#F5F5F7] placeholder:text-[#7C8391] focus:outline-none"
                 />
@@ -1108,7 +1126,7 @@ export function DiscoverView() {
                 ariaLabel="Filter by provider"
                 className="w-full sm:w-[190px]"
                 options={[
-                  { value: 'all', label: 'All providers' },
+                  { value: 'all', label: 'All issuers' },
                   ...issuers.map((iss) => ({ value: iss, label: iss })),
                 ]}
               />
@@ -1128,7 +1146,7 @@ export function DiscoverView() {
                     type="button"
                     onClick={() => handleSort('price_usd')}
                     className={`inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                      sortBy === 'price_usd' ? 'text-[#FF4F00]' : 'hover:text-[#F5F5F7]'
+                      sortBy === 'price_usd' ? 'text-[#FF7A00]' : 'hover:text-[#F5F5F7]'
                     }`}
                   >
                     Price
@@ -1140,7 +1158,7 @@ export function DiscoverView() {
                     type="button"
                     onClick={() => handleSort('price_change_24h')}
                     className={`inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                      sortBy === 'price_change_24h' ? 'text-[#FF4F00]' : 'hover:text-[#F5F5F7]'
+                      sortBy === 'price_change_24h' ? 'text-[#FF7A00]' : 'hover:text-[#F5F5F7]'
                     }`}
                   >
                     24h
@@ -1152,7 +1170,7 @@ export function DiscoverView() {
                     type="button"
                     onClick={() => handleSort('price_change_7d')}
                     className={`inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                      sortBy === 'price_change_7d' ? 'text-[#FF4F00]' : 'hover:text-[#F5F5F7]'
+                      sortBy === 'price_change_7d' ? 'text-[#FF7A00]' : 'hover:text-[#F5F5F7]'
                     }`}
                   >
                     7D
@@ -1165,7 +1183,7 @@ export function DiscoverView() {
                     type="button"
                     onClick={() => handleSort('volume_24h')}
                     className={`inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                      sortBy === 'volume_24h' ? 'text-[#FF4F00]' : 'hover:text-[#F5F5F7]'
+                      sortBy === 'volume_24h' ? 'text-[#FF7A00]' : 'hover:text-[#F5F5F7]'
                     }`}
                   >
                     24h Vol
@@ -1177,10 +1195,10 @@ export function DiscoverView() {
                     type="button"
                     onClick={() => handleSort('dex_liquidity_usd')}
                     className={`inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                      sortBy === 'dex_liquidity_usd' ? 'text-[#FF4F00]' : 'hover:text-[#F5F5F7]'
+                      sortBy === 'dex_liquidity_usd' ? 'text-[#FF7A00]' : 'hover:text-[#F5F5F7]'
                     }`}
                   >
-                    DEX Depth
+                    Liquidity
                     {renderSortIcon('dex_liquidity_usd')}
                   </button>
                 </th>
@@ -1201,8 +1219,7 @@ export function DiscoverView() {
                   <td colSpan={9}>
                     <HardwareEmptyState
                       variant="search"
-                      title="No assets match your current filters"
-                      description="Clear the search filter or reset the category and provider selection to view all Solana RWAs."
+                      title="No matching markets"
                       action={
                         <button
                           type="button"
@@ -1242,11 +1259,12 @@ export function DiscoverView() {
                               ? `Remove ${clean.displayName} from watchlist`
                               : `Add ${clean.displayName} to watchlist`
                           }
-                          className="p-1.5 text-[#7C8391] hover:text-[#FF4F00] transition-colors cursor-pointer"
+                          className="te-press p-1.5 text-[#7C8391] hover:text-[#FF7A00] cursor-pointer"
                         >
                           <Star
+                            key={watched ? 'on' : 'off'}
                             className={`w-4 h-4 ${
-                              watched ? 'fill-[#FF4F00] text-[#FF4F00]' : ''
+                              watched ? 'fill-[#FF7A00] text-[#FF7A00] te-star-pop' : ''
                             }`}
                           />
                         </button>
@@ -1262,7 +1280,7 @@ export function DiscoverView() {
                           />
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
-                              <span className="text-[14.5px] lg:text-[15px] font-semibold text-[#F5F5F7] group-hover:text-[#FF4F00] transition-colors truncate max-w-[140px] lg:max-w-[220px] xl:max-w-[280px]">
+                              <span className="text-[14.5px] lg:text-[15px] font-semibold text-[#F5F5F7] group-hover:text-[#FF7A00] transition-colors truncate max-w-[140px] lg:max-w-[220px] xl:max-w-[280px]">
                                 {clean.displayName}
                               </span>
                               <span className="text-[12px] font-semibold text-[#7C8391] uppercase shrink-0">
@@ -1274,13 +1292,13 @@ export function DiscoverView() {
                               <span>·</span>
                               <span>
                                 {row.providers.length > 1
-                                  ? `${row.providers.length} providers`
+                                  ? `${row.providers.length} issuers`
                                   : clean.providerShort}
                               </span>
                               {row.cheaperAlternative &&
                                 row.cheaperAlternative.savePct >= 0.25 && (
-                                  <span className="text-[#FF4F00] font-semibold">
-                                    · {row.cheaperAlternative.savePct.toFixed(1)}% spread
+                                  <span className="text-[#FF7A00] font-semibold">
+                                    · {row.cheaperAlternative.savePct.toFixed(1)}% cheaper
                                   </span>
                                 )}
                             </div>
@@ -1289,7 +1307,10 @@ export function DiscoverView() {
                       </td>
 
                       <td className="py-3.5 px-2.5 lg:px-3 text-right align-middle tabular-nums text-[14.5px] lg:text-[15px] font-semibold text-[#F5F5F7] whitespace-nowrap">
-                        {formatPrice(asset.price_usd)}
+                        <PriceFlash
+                          value={asset.price_usd}
+                          formatted={formatPrice(asset.price_usd)}
+                        />
                       </td>
 
                       <td className="py-3.5 px-2.5 lg:px-3 text-right align-middle whitespace-nowrap">
@@ -1302,7 +1323,7 @@ export function DiscoverView() {
                             ? 'text-[#7C8391]'
                             : up7d
                               ? 'text-[#00DC82]'
-                              : 'text-[#FF453A]'
+                              : 'text-[#FF3B5C]'
                         }`}
                       >
                         {asset.price_change_7d === null
@@ -1327,7 +1348,7 @@ export function DiscoverView() {
                       </td>
 
                       <td className="py-3.5 pl-3 pr-6 text-right align-middle hidden lg:table-cell">
-                        <span className="inline-flex items-center gap-1 px-3 py-1.5 text-[12px] font-semibold border border-white/[0.16] text-[#A1A7B3] group-hover:bg-[#FF4F00] group-hover:border-[#FF4F00] group-hover:text-[#060607] transition-colors">
+                        <span className="inline-flex items-center gap-1 px-3 py-1.5 text-[12px] font-semibold border border-white/[0.16] text-[#A1A7B3] group-hover:bg-[#FF7A00] group-hover:border-[#FF7A00] group-hover:text-[#060607] transition-colors">
                           Trade
                           <ArrowUpRight className="w-3.5 h-3.5" />
                         </span>
@@ -1352,7 +1373,6 @@ export function DiscoverView() {
             <HardwareEmptyState
               variant="search"
               title="No matching markets"
-              description="Try clearing your search or switching categories."
               action={
                 <button
                   type="button"
@@ -1397,11 +1417,11 @@ export function DiscoverView() {
                           ? `Remove ${clean.displayName} from watchlist`
                           : `Add ${clean.displayName} to watchlist`
                       }
-                      className="min-w-[36px] min-h-[44px] -ml-1.5 flex items-center justify-center text-[#7C8391] hover:text-[#FF4F00] cursor-pointer shrink-0"
+                      className="min-w-[36px] min-h-[44px] -ml-1.5 flex items-center justify-center text-[#7C8391] hover:text-[#FF7A00] cursor-pointer shrink-0"
                     >
                       <Star
                         className={`w-4 h-4 ${
-                          watched ? 'fill-[#FF4F00] text-[#FF4F00]' : ''
+                          watched ? 'fill-[#FF7A00] text-[#FF7A00]' : ''
                         }`}
                       />
                     </button>

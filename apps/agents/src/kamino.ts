@@ -54,6 +54,7 @@ interface KaminoReserveMetricRaw {
 }
 
 let cachedMarkets: { data: KaminoLeverageMarket[]; fetchedAt: number } | null = null;
+let inFlightMarkets: Promise<KaminoLeverageMarket[]> | null = null;
 
 function toNum(v: unknown, fallback = 0): number {
   if (typeof v === 'number' && Number.isFinite(v)) return v;
@@ -70,6 +71,22 @@ export async function fetchKaminoRwaMarkets(
   if (!force && cachedMarkets && Date.now() - cachedMarkets.fetchedAt < CACHE_TTL_MS) {
     return cachedMarkets.data;
   }
+  if (!force && inFlightMarkets) {
+    return inFlightMarkets;
+  }
+
+  const run = loadKaminoRwaMarkets();
+  inFlightMarkets = run;
+  try {
+    return await run;
+  } finally {
+    if (inFlightMarkets === run) {
+      inFlightMarkets = null;
+    }
+  }
+}
+
+async function loadKaminoRwaMarkets(): Promise<KaminoLeverageMarket[]> {
 
   const snap = await getAssetsSnapshot();
   const byMint = new Map<string, RwaAsset>();
@@ -115,7 +132,7 @@ export async function fetchKaminoRwaMarkets(
           const mint = reserve.liquidityTokenMint;
           if (!mint) continue;
           const asset = byMint.get(mint);
-          if (!asset) continue;
+          if (!asset || asset.price_usd === null || asset.price_usd <= 0) continue;
 
           const maxLtv = toNum(reserve.maxLtv, 0);
           if (maxLtv <= 0.05 || maxLtv >= 0.98) continue;
@@ -184,6 +201,11 @@ export async function fetchKaminoRwaMarkets(
   // Sort by supplied TVL desc, with best-rate markets surfaced naturally
   results.sort((a, b) => b.totalSupplyUsd - a.totalSupplyUsd);
 
+  // Preserve last known good cache if upstream Kamino API temporarily fails
+  if (results.length === 0 && cachedMarkets && cachedMarkets.data.length > 0) {
+    return cachedMarkets.data;
+  }
+
   cachedMarkets = { data: results, fetchedAt: Date.now() };
   return results;
 }
@@ -211,15 +233,9 @@ interface KaminoObligationRaw {
 export async function fetchKaminoUserPositions(
   walletAddress: string
 ): Promise<KaminoUserPosition[]> {
-  const markets = await fetchKaminoRwaMarkets().catch(() => [] as KaminoLeverageMarket[]);
-  const reserveToSymbol = new Map<string, string>();
-  for (const m of markets) {
-    reserveToSymbol.set(m.reservePubkey, m.collateralSymbol);
-  }
+  const marketsPromise = fetchKaminoRwaMarkets().catch(() => [] as KaminoLeverageMarket[]);
 
-  const positions: KaminoUserPosition[] = [];
-
-  await Promise.all(
+  const rawByMarket = await Promise.all(
     KAMINO_RWA_MARKETS.map(async (marketCfg) => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 6000);
@@ -230,50 +246,63 @@ export async function fetchKaminoUserPositions(
           )}/obligations`,
           { signal: controller.signal }
         );
-        if (!res.ok) return;
+        if (!res.ok) return { marketCfg, obligations: [] as KaminoObligationRaw[] };
         const obligations = (await res.json()) as KaminoObligationRaw[];
-        if (!Array.isArray(obligations)) return;
-
-        for (const ob of obligations) {
-          const stats = ob.refreshedStats;
-          if (!stats) continue;
-          const collateralUsd = toNum(stats.userTotalDeposit, 0);
-          const debtUsd = toNum(stats.userTotalBorrow, 0);
-          if (collateralUsd < 0.5 && debtUsd < 0.5) continue;
-
-          const ltv = toNum(stats.loanToValue, collateralUsd > 0 ? debtUsd / collateralUsd : 0);
-          const liqLtv = toNum(stats.liquidationLtv, 0.75);
-          const ltvPct = Number((ltv * 100).toFixed(2));
-          const liquidationLtvPct = Number((liqLtv * 100).toFixed(2));
-          const healthFactor =
-            ltv > 0 ? Number((liqLtv / ltv).toFixed(2)) : null;
-
-          const firstDepReserve = ob.state?.deposits?.find(
-            (d) => d.depositReserve && d.depositReserve !== '11111111111111111111111111111111'
-          )?.depositReserve;
-
-          positions.push({
-            obligationAddress: ob.obligationAddress ?? marketCfg.pubkey,
-            marketName: marketCfg.shortName,
-            marketPubkey: marketCfg.pubkey,
-            collateralSymbol:
-              (firstDepReserve && reserveToSymbol.get(firstDepReserve)) || 'RWA Collateral',
-            collateralUsd: Number(collateralUsd.toFixed(2)),
-            debtSymbol: marketCfg.preferredDebtSymbols[0] ?? 'USDC',
-            debtUsd: Number(debtUsd.toFixed(2)),
-            ltvPct,
-            liquidationLtvPct,
-            healthFactor,
-            kaminoUrl: `https://app.kamino.finance/lending/market/${marketCfg.pubkey}`,
-          });
-        }
+        return {
+          marketCfg,
+          obligations: Array.isArray(obligations) ? obligations : [],
+        };
       } catch {
-        // ignore market error
+        return { marketCfg, obligations: [] as KaminoObligationRaw[] };
       } finally {
         clearTimeout(timer);
       }
     })
   );
+
+  const markets = await marketsPromise;
+  const reserveToSymbol = new Map<string, string>();
+  for (const m of markets) {
+    reserveToSymbol.set(m.reservePubkey, m.collateralSymbol);
+  }
+
+  const positions: KaminoUserPosition[] = [];
+
+  for (const { marketCfg, obligations } of rawByMarket) {
+    for (const ob of obligations) {
+      const stats = ob.refreshedStats;
+      if (!stats) continue;
+      const collateralUsd = toNum(stats.userTotalDeposit, 0);
+      const debtUsd = toNum(stats.userTotalBorrow, 0);
+      if (collateralUsd < 0.5 && debtUsd < 0.5) continue;
+
+      const ltv = toNum(stats.loanToValue, collateralUsd > 0 ? debtUsd / collateralUsd : 0);
+      const liqLtv = toNum(stats.liquidationLtv, 0.75);
+      const ltvPct = Number((ltv * 100).toFixed(2));
+      const liquidationLtvPct = Number((liqLtv * 100).toFixed(2));
+      const healthFactor =
+        ltv > 0 ? Number((liqLtv / ltv).toFixed(2)) : null;
+
+      const firstDepReserve = ob.state?.deposits?.find(
+        (d) => d.depositReserve && d.depositReserve !== '11111111111111111111111111111111'
+      )?.depositReserve;
+
+      positions.push({
+        obligationAddress: ob.obligationAddress ?? marketCfg.pubkey,
+        marketName: marketCfg.shortName,
+        marketPubkey: marketCfg.pubkey,
+        collateralSymbol:
+          (firstDepReserve && reserveToSymbol.get(firstDepReserve)) || 'Collateral',
+        collateralUsd: Number(collateralUsd.toFixed(2)),
+        debtSymbol: marketCfg.preferredDebtSymbols[0] ?? 'USDC',
+        debtUsd: Number(debtUsd.toFixed(2)),
+        ltvPct,
+        liquidationLtvPct,
+        healthFactor,
+        kaminoUrl: `https://app.kamino.finance/lending/market/${marketCfg.pubkey}`,
+      });
+    }
+  }
 
   return positions.sort((a, b) => b.collateralUsd - a.collateralUsd);
 }

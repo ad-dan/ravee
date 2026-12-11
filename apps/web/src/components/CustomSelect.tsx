@@ -82,14 +82,14 @@ export function CustomSelect({
         onClick={toggleOpen}
         className={`w-full min-w-[164px] min-h-[38px] flex items-center justify-between gap-3 bg-[#0B0C0E] border px-3.5 py-2 text-[13px] text-[#F5F5F7] transition-[border-color,background-color] duration-150 cursor-pointer ${
           open
-            ? 'border-[#FF4F00] bg-[#111317]'
+            ? 'border-[#FF7A00] bg-[#111317]'
             : 'border-white/[0.18] hover:border-white/40 hover:bg-[#111317]'
         }`}
       >
         <span className="truncate font-medium">{selected?.label ?? ''}</span>
         <ChevronDown
           className={`w-3.5 h-3.5 text-[#A1A7B3] shrink-0 transition-transform duration-150 ${
-            open ? 'rotate-180 text-[#FF4F00]' : ''
+            open ? 'rotate-180 text-[#FF7A00]' : ''
           }`}
         />
       </button>
@@ -123,7 +123,7 @@ export function CustomSelect({
                 }`}
               >
                 <span className="truncate">{opt.label}</span>
-                {isSelected && <Check className="w-3.5 h-3.5 text-[#FF4F00] shrink-0" />}
+                {isSelected && <Check className="w-3.5 h-3.5 text-[#FF7A00] shrink-0" />}
               </button>
             );
           })}

@@ -22,12 +22,12 @@ function getTierLabel(liquidityUsd: number | null | undefined): {
   tone: string;
 } {
   if (!liquidityUsd || liquidityUsd < 15_000) {
-    return { label: 'Thin', tone: 'text-[#F5B800]' };
+    return { label: 'Low', tone: 'text-[#F5B800]' };
   }
   if (liquidityUsd >= 250_000) {
-    return { label: 'Deep', tone: 'text-[#00DC82]' };
+    return { label: 'High', tone: 'text-[#00DC82]' };
   }
-  return { label: 'Liquid', tone: 'text-[#A1A7B3]' };
+  return { label: 'Good', tone: 'text-[#A1A7B3]' };
 }
 
 export function LiquidityMeter({
@@ -42,11 +42,11 @@ export function LiquidityMeter({
   return (
     <div
       className="inline-flex items-center gap-2"
-      title={`On-chain Solana DEX pool depth (${formatCompactUsd(liquidityUsd)})`}
+      title={`Available liquidity: ${formatCompactUsd(liquidityUsd)}`}
     >
       <div
         className="inline-flex items-end gap-[2px] h-[12px]"
-        aria-label={`Market depth ${lit} of ${segments}`}
+        aria-label={`Liquidity ${lit} of ${segments}`}
       >
         {Array.from({ length: segments }).map((_, i) => {
           const active = i < lit;
@@ -58,7 +58,7 @@ export function LiquidityMeter({
               style={{ height: barHeight }}
               className={`w-[3px] ${
                 highPeak
-                  ? 'bg-[#FF4F00]'
+                  ? 'bg-[#FF7A00]'
                   : active
                     ? 'bg-[#F5F5F7]'
                     : 'bg-white/[0.14]'

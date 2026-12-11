@@ -6,7 +6,7 @@ import { VersionedTransaction } from '@solana/web3.js';
 import type { CopilotCitation, SwapOrderResponse } from '@ravee/shared';
 import { ArrowRightLeft, Check, ExternalLink, Loader2, X } from 'lucide-react';
 import { createSwapOrder, executeSwapOrder } from '@/lib/api';
-import { formatPrice } from '@/lib/format';
+import { formatPrice, friendlyErrorMessage, sanitizeDecimalInput } from '@/lib/format';
 import { useUI } from './Providers';
 
 function base64ToBytes(b64: string): Uint8Array {
@@ -61,7 +61,7 @@ export function CopilotSwapCard({ citation, solanaMint, onClose }: CopilotSwapCa
       setQuote(order);
       return order;
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to fetch Jupiter quote.');
+      setErrorMsg(err instanceof Error ? err.message : 'Quote unavailable.');
       setQuote(null);
       return null;
     } finally {
@@ -90,7 +90,7 @@ export function CopilotSwapCard({ citation, solanaMint, onClose }: CopilotSwapCa
       setQuote(order);
 
       if (!order.transaction || !order.requestId) {
-        setErrorMsg('Insufficient balance or route unavailable for this wallet.');
+        setErrorMsg(order.error ?? 'Not enough balance or no route found.');
         return;
       }
 
@@ -105,26 +105,23 @@ export function CopilotSwapCard({ citation, solanaMint, onClose }: CopilotSwapCa
       });
 
       if (!res.signature) {
-        setErrorMsg(res.error ?? 'Swap did not land on Solana.');
+        setErrorMsg(res.error ?? 'Swap failed.');
         return;
       }
       setTxSignature(res.signature);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Swap cancelled or failed.');
+      setErrorMsg(friendlyErrorMessage(err, 'Swap cancelled.'));
     } finally {
       setExecuting(false);
     }
   };
 
   return (
-    <div className="mt-2 p-3.5 bg-[#0B0C0E] border border-[#FF4F00]/45 space-y-3">
+    <div className="mt-2 p-3.5 bg-[#0B0C0E] border border-[#FF7A00]/45 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-[12px] font-semibold text-[#F5F5F7]">
-          <ArrowRightLeft className="w-3.5 h-3.5 text-[#FF4F00]" />
-          <span>Quick Swap · {citation.symbol}</span>
-          {citation.price_usd ? (
-            <span className="text-[#7C8391] tabular-nums">{formatPrice(citation.price_usd)}</span>
-          ) : null}
+          <ArrowRightLeft className="w-3.5 h-3.5 text-[#FF7A00]" />
+          <span>Swap {citation.symbol}</span>
         </div>
         <button
           type="button"
@@ -147,7 +144,7 @@ export function CopilotSwapCard({ citation, solanaMint, onClose }: CopilotSwapCa
               setErrorMsg(null);
             }}
             className={`px-2.5 py-1 text-[11.5px] font-bold cursor-pointer ${
-              side === 'buy' ? 'bg-[#FF4F00] text-[#060607]' : 'bg-[#08090B] text-[#A1A7B3]'
+              side === 'buy' ? 'bg-[#FF7A00] text-[#060607]' : 'bg-[#08090B] text-[#A1A7B3]'
             }`}
           >
             Buy
@@ -174,7 +171,7 @@ export function CopilotSwapCard({ citation, solanaMint, onClose }: CopilotSwapCa
             inputMode="decimal"
             value={amountInput}
             onChange={(e) => {
-              setAmountInput(e.target.value.replace(/[^0-9.]/g, ''));
+              setAmountInput(sanitizeDecimalInput(e.target.value));
               setQuote(null);
             }}
             className="w-full bg-transparent text-[13px] font-semibold text-[#F5F5F7] tabular-nums focus:outline-none"
@@ -198,7 +195,7 @@ export function CopilotSwapCard({ citation, solanaMint, onClose }: CopilotSwapCa
       {quote && (
         <div className="px-2.5 py-2 bg-[#08090B] border border-white/[0.08] text-[12px] tabular-nums space-y-1">
           <div className="flex items-center justify-between">
-            <span className="text-[#7C8391]">Live Jupiter output</span>
+            <span className="text-[#7C8391]">You get</span>
             <span className="font-semibold text-[#F5F5F7]">
               {side === 'buy'
                 ? `${quote.outAmountUi.toFixed(quote.outAmountUi >= 1 ? 4 : 6)} ${citation.symbol}`
@@ -216,7 +213,7 @@ export function CopilotSwapCard({ citation, solanaMint, onClose }: CopilotSwapCa
       )}
 
       {errorMsg && (
-        <div className="px-2.5 py-2 border border-[#FF453A]/40 bg-[#FF453A]/10 text-[11.5px] text-[#FF453A]">
+        <div className="px-2.5 py-2 border border-[#FF3B5C]/40 bg-[#FF3B5C]/10 text-[11.5px] text-[#FF3B5C]">
           {errorMsg}
         </div>
       )}
@@ -246,10 +243,10 @@ export function CopilotSwapCard({ citation, solanaMint, onClose }: CopilotSwapCa
           {executing ? (
             <>
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              <span>Signing &amp; Executing...</span>
+              <span>Confirming swap...</span>
             </>
           ) : !connected ? (
-            <span>Connect Wallet to Swap</span>
+            <span>Connect wallet to swap</span>
           ) : (
             <span>
               {side === 'buy'

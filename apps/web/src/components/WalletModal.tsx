@@ -41,7 +41,7 @@ export function WalletModal({ open, onClose }: WalletModalProps) {
       maxWidthClass="max-w-[420px]"
     >
       <div className="w-full bg-[#060607] border border-white/[0.22] shadow-[0_24px_64px_rgba(0,0,0,0.85)] overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 bg-[#FF4F00] text-[#060607]">
+        <div className="flex items-center justify-between px-5 py-4 bg-[#FF7A00] text-[#060607]">
           <div className="flex items-center gap-2.5">
             <RaveeMark size={18} inverted />
             <h2 className="font-pixel text-[15px] font-bold">
@@ -64,7 +64,7 @@ export function WalletModal({ open, onClose }: WalletModalProps) {
               <div className="p-4 bg-[#0B0C0E] border border-white/[0.14]">
                 <div className="flex items-center gap-2 text-[12px] text-[#00DC82] font-semibold mb-1.5">
                   <span className="w-2 h-2 rounded-full bg-[#00DC82]" />
-                  <span>Solana Mainnet · Active</span>
+                  <span>Solana Mainnet</span>
                 </div>
                 <div className="font-pixel text-[18px] text-[#F5F5F7] tabular-nums">
                   {shortAddress(publicKey.toBase58(), 8)}
@@ -95,7 +95,7 @@ export function WalletModal({ open, onClose }: WalletModalProps) {
                     void disconnect();
                     onClose();
                   }}
-                  className="te-btn-outline py-2.5 px-3 text-[13px] font-semibold flex items-center justify-center gap-1.5 text-[#FF453A] hover:border-[#FF453A]/60 cursor-pointer"
+                  className="te-btn-outline py-2.5 px-3 text-[13px] font-semibold flex items-center justify-center gap-1.5 text-[#FF3B5C] hover:border-[#FF3B5C]/60 cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span>Disconnect</span>
@@ -104,10 +104,6 @@ export function WalletModal({ open, onClose }: WalletModalProps) {
             </div>
           ) : (
             <>
-              <p className="text-[14px] text-[#A1A7B3] leading-relaxed mb-5">
-                Connect Phantom or Solflare to read your Solana RWA balances and sync your watchlist across sessions.
-              </p>
-
               <div className="border border-white/[0.12] divide-y divide-white/[0.1]">
                 {wallets.map((w) => {
                   const installed =
@@ -143,7 +139,7 @@ export function WalletModal({ open, onClose }: WalletModalProps) {
                         >
                           {installed ? 'Detected' : 'Get wallet'}
                         </span>
-                        <ArrowUpRight className="w-4 h-4 text-[#FF4F00] group-hover:text-[#060607]" />
+                        <ArrowUpRight className="w-4 h-4 text-[#FF7A00] group-hover:text-[#060607]" />
                       </div>
                     </button>
                   );
@@ -153,9 +149,9 @@ export function WalletModal({ open, onClose }: WalletModalProps) {
           )}
         </div>
 
-        <div className="px-5 py-3.5 border-t border-white/[0.11] bg-[#08090B] flex items-center gap-2 text-[12.5px] text-[#A1A7B3]">
-          <ShieldCheck className="w-4 h-4 text-[#00DC82] shrink-0" />
-          <span>Read-only portfolio access. Transactions always require your signature.</span>
+        <div className="px-5 py-3 border-t border-white/[0.11] bg-[#08090B] flex items-center gap-2 text-[12px] text-[#7C8391]">
+          <ShieldCheck className="w-3.5 h-3.5 text-[#00DC82] shrink-0" />
+          <span>Read-only until you sign</span>
         </div>
       </div>
     </ModalDialog>

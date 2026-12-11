@@ -1,5 +1,5 @@
-import { PulseView } from '@/components/PulseView';
+import { redirect } from 'next/navigation';
 
-export default function PulsePage() {
-  return <PulseView />;
+export default function PulseRedirectPage() {
+  redirect('/news');
 }
