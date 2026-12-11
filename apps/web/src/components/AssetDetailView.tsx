@@ -19,6 +19,7 @@ import {
   X,
   Loader2,
   RefreshCw,
+  Zap,
 } from 'lucide-react';
 import {
   getCleanAssetDisplay,
@@ -36,6 +37,7 @@ import {
   fetchAssetNews,
   fetchAssetPredictions,
   fetchAssetTechnicals,
+  fetchKaminoMarkets,
 } from '@/lib/api';
 import {
   CATEGORY_META,
@@ -219,6 +221,25 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
     enabled: Boolean(asset),
     staleTime: 600_000,
   });
+
+  const { data: kaminoMarkets = [] } = useQuery({
+    queryKey: ['ravee-kamino-markets'],
+    queryFn: fetchKaminoMarkets,
+    staleTime: 120_000,
+  });
+
+  const bestKaminoMatch = useMemo(() => {
+    if (!asset || kaminoMarkets.length === 0) return null;
+    const underlying = (asset.underlying_ticker ?? asset.symbol).toUpperCase();
+    const matches = kaminoMarkets.filter(
+      (m) =>
+        m.collateralMint === asset.solana_mint ||
+        (m.asset.underlying_ticker ?? m.asset.symbol).toUpperCase() === underlying
+    );
+    if (matches.length === 0) return null;
+    matches.sort((a, b) => a.debtBorrowApy - b.debtBorrowApy);
+    return matches[0];
+  }, [asset, kaminoMarkets]);
 
   const prices = chartData?.prices ?? [];
 
@@ -873,6 +894,25 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
             ? 'Automated on-chain recurring buys via Jupiter Recurring. Cancel anytime in Portfolio.'
             : 'Routes via Jupiter on Solana. Final execution depends on live on-chain quote, slippage, and network fee.'}
         </p>
+
+        {bestKaminoMatch && (
+          <Link
+            href={`/leverage?asset=${encodeURIComponent(clean.displaySymbol)}`}
+            className="mt-4 px-3.5 py-2.5 bg-[#08090B] border border-white/[0.14] hover:border-[#FF4F00] flex items-center justify-between gap-2 text-[12.5px] transition-colors group"
+          >
+            <span className="inline-flex items-center gap-2 text-[#A1A7B3] group-hover:text-[#F5F5F7] min-w-0">
+              <Zap className="w-3.5 h-3.5 text-[#FF4F00] shrink-0" />
+              <span className="truncate">
+                Up to <strong className="text-[#F5F5F7]">{bestKaminoMatch.maxLeverage.toFixed(1)}x</strong> on Kamino ·{' '}
+                <strong className="text-[#00DC82]">
+                  {(bestKaminoMatch.debtBorrowApy * 100).toFixed(2)}%
+                </strong>{' '}
+                {bestKaminoMatch.debtSymbol}
+              </span>
+            </span>
+            <ArrowUpRight className="w-3.5 h-3.5 text-[#FF4F00] shrink-0" />
+          </Link>
+        )}
       </div>
     </div>
   );

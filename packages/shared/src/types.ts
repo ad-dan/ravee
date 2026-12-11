@@ -252,6 +252,41 @@ export interface CreateBasketRequest {
   legs: BasketLeg[];
 }
 
+export interface KaminoLeverageMarket {
+  id: string;
+  marketName: string;
+  marketPubkey: string;
+  reservePubkey: string;
+  collateralMint: string;
+  collateralSymbol: string;
+  debtSymbol: string;
+  debtMint: string;
+  maxLtv: number;
+  liquidationLtv: number;
+  maxLeverage: number;
+  supplyApy: number;
+  debtBorrowApy: number;
+  totalSupplyUsd: number;
+  availableBorrowUsd: number;
+  bestRateForUnderlying: boolean;
+  kaminoUrl: string;
+  asset: RwaAsset;
+}
+
+export interface KaminoUserPosition {
+  obligationAddress: string;
+  marketName: string;
+  marketPubkey: string;
+  collateralSymbol: string;
+  collateralUsd: number;
+  debtSymbol: string;
+  debtUsd: number;
+  ltvPct: number;
+  liquidationLtvPct: number;
+  healthFactor: number | null;
+  kaminoUrl: string;
+}
+
 export interface CopilotResponse {
   reply: string;
   citations: CopilotCitation[];

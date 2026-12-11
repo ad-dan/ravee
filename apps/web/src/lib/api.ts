@@ -11,6 +11,8 @@ import type {
   DcaExecuteResponse,
   DcaOrder,
   EnrichedBasket,
+  KaminoLeverageMarket,
+  KaminoUserPosition,
   PulseKind,
   PulseSeverity,
   RwaAsset,
@@ -453,6 +455,22 @@ export async function deleteCustomBasket(id: string, wallet: string): Promise<bo
   if (!res.ok) return false;
   const json = (await res.json()) as { deleted?: boolean };
   return Boolean(json.deleted);
+}
+
+export async function fetchKaminoMarkets(): Promise<KaminoLeverageMarket[]> {
+  const fromAgents = await fetchFromAgents<{
+    markets: KaminoLeverageMarket[];
+    total: number;
+  }>('/api/kamino/markets', 8000);
+  return fromAgents?.markets ?? [];
+}
+
+export async function fetchKaminoPositions(wallet: string): Promise<KaminoUserPosition[]> {
+  const fromAgents = await fetchFromAgents<{
+    positions: KaminoUserPosition[];
+    total: number;
+  }>(`/api/kamino/positions?wallet=${encodeURIComponent(wallet)}`, 8000);
+  return fromAgents?.positions ?? [];
 }
 
 export async function fetchAssetNews(id: string): Promise<RwaAssetNewsItem[]> {

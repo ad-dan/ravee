@@ -33,6 +33,10 @@ import {
   getBasketTechnicals,
   listBaskets,
 } from './baskets.js';
+import {
+  fetchKaminoRwaMarkets,
+  fetchKaminoUserPositions,
+} from './kamino.js';
 import { fetchRelatedNews, getAssetNewsCacheStats } from './asset-news.js';
 import { computeAssetTechnicals, getTechnicalsCacheStats } from './technicals.js';
 import {
@@ -561,6 +565,29 @@ app.delete('/api/baskets/:id', async (c) => {
 
   const ok = await deleteCustomBasket(id, wallet);
   return c.json({ deleted: ok });
+});
+
+app.get('/api/kamino/markets', async (c) => {
+  try {
+    const markets = await fetchKaminoRwaMarkets();
+    c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    return c.json({ markets, total: markets.length });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 502);
+  }
+});
+
+app.get('/api/kamino/positions', async (c) => {
+  const wallet = c.req.query('wallet')?.trim();
+  if (!wallet || wallet.length < 32 || wallet.length > 64) {
+    return c.json({ error: 'Valid Solana wallet address is required' }, 400);
+  }
+  try {
+    const positions = await fetchKaminoUserPositions(wallet);
+    return c.json({ positions, total: positions.length });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 502);
+  }
 });
 
 app.get('/api/assets/:id/news', async (c) => {
