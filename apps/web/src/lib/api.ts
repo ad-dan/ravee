@@ -372,6 +372,64 @@ export async function fetchBaskets(wallet?: string): Promise<EnrichedBasket[]> {
   return fromAgents?.baskets ?? [];
 }
 
+export async function fetchBasketDetail(id: string): Promise<EnrichedBasket | null> {
+  const fromAgents = await fetchFromAgents<{ basket: EnrichedBasket }>(
+    `/api/baskets/${encodeURIComponent(id)}`,
+    7500
+  );
+  return fromAgents?.basket ?? null;
+}
+
+export async function fetchBasketChart(
+  id: string,
+  days: '1' | '7' | '30' | '90',
+  fallbackSparkline?: number[]
+): Promise<MarketChartResponse> {
+  const fromAgents = await fetchFromAgents<MarketChartResponse>(
+    `/api/baskets/${encodeURIComponent(id)}/chart?days=${days}`,
+    9000
+  );
+  if (fromAgents && Array.isArray(fromAgents.prices) && fromAgents.prices.length > 1) {
+    return fromAgents;
+  }
+
+  const spark = Array.isArray(fallbackSparkline) ? fallbackSparkline : [];
+  const now = Date.now();
+  const spanMs = 7 * 24 * 60 * 60 * 1000;
+  const step = spark.length > 1 ? spanMs / (spark.length - 1) : 3600_000;
+  return {
+    coingecko_id: id,
+    days: '7',
+    prices: spark.map((val, idx) => [Math.round(now - spanMs + idx * step), val]),
+    market_caps: [],
+    total_volumes: [],
+    cached_at: new Date(now).toISOString(),
+  };
+}
+
+export async function fetchBasketTechnicals(id: string): Promise<RwaAssetTechnicals | null> {
+  return fetchFromAgents<RwaAssetTechnicals>(
+    `/api/baskets/${encodeURIComponent(id)}/technicals`,
+    9000
+  );
+}
+
+export async function fetchBasketPredictions(id: string): Promise<RwaPredictionMarket[]> {
+  const fromAgents = await fetchFromAgents<{ predictions: RwaPredictionMarket[] }>(
+    `/api/baskets/${encodeURIComponent(id)}/predictions`,
+    9000
+  );
+  return fromAgents?.predictions ?? [];
+}
+
+export async function fetchBasketNews(id: string): Promise<RwaAssetNewsItem[]> {
+  const fromAgents = await fetchFromAgents<{ news: RwaAssetNewsItem[] }>(
+    `/api/baskets/${encodeURIComponent(id)}/news`,
+    9000
+  );
+  return fromAgents?.news ?? [];
+}
+
 export async function createCustomBasket(
   params: CreateBasketRequest
 ): Promise<EnrichedBasket> {

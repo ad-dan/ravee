@@ -20,13 +20,14 @@ import {
   ArrowDown,
   ArrowUpRight,
   Terminal,
-  Plus,
+  Layers,
   Flame,
   X,
 } from 'lucide-react';
 import {
   fetchAssetChart,
   fetchAssets,
+  fetchBaskets,
   fetchOverview,
   fetchPulseItems,
 } from '@/lib/api';
@@ -105,16 +106,15 @@ export function DiscoverView() {
   const router = useRouter();
   const { openCommandPalette, openCopilot } = useUI();
 
-  const [category, setCategory] = useState<RwaCategory | 'all'>('all');
+  const [category, setCategory] = useState<RwaCategory | 'all' | 'watchlist'>('all');
   const [issuerFilter, setIssuerFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('volume_24h');
   const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc');
   const [tickerMode, setTickerMode] = useState<'movers' | 'gainers'>('movers');
   const [selectedHeroId, setSelectedHeroId] = useState<string | null>(null);
-  const [heroRange, setHeroRange] = useState<ChartRange>('7');
+  const [heroRange] = useState<ChartRange>('7');
   const [heroScrub, setHeroScrub] = useState<ScrubPoint | null>(null);
-  const [showAllWatched, setShowAllWatched] = useState(false);
   const [clock, setClock] = useState<MarketClockStatus | null>(null);
 
   const {
@@ -122,7 +122,6 @@ export function DiscoverView() {
     isWatched,
     toggle: toggleWatch,
     seedIfEmpty,
-    syncedWithWallet,
   } = useWatchlist();
 
   useEffect(() => {
@@ -147,6 +146,12 @@ export function DiscoverView() {
     queryKey: ['ravee-pulse-news'],
     queryFn: () => fetchPulseItems({ kind: 'news', limit: 12 }),
     staleTime: 60_000,
+  });
+
+  const { data: baskets = [], isLoading: basketsLoading } = useQuery({
+    queryKey: ['ravee-baskets', 'featured'],
+    queryFn: () => fetchBaskets(),
+    staleTime: 120_000,
   });
 
   useEffect(() => {
@@ -284,7 +289,13 @@ export function DiscoverView() {
 
     const filtered = base.filter((row) => {
       const a = row.primary;
-      if (category !== 'all' && a.category !== category) return false;
+      if (category === 'watchlist') {
+        const watchedMatch =
+          isWatched(a.coingecko_id) || row.providers.some((p) => isWatched(p.coingecko_id));
+        if (!watchedMatch) return false;
+      } else if (category !== 'all' && a.category !== category) {
+        return false;
+      }
       if (issuerFilter !== 'all' && a.issuer !== issuerFilter) return false;
       if (q) {
         const clean = getCleanAssetDisplay(a);
@@ -322,7 +333,7 @@ export function DiscoverView() {
       if (bv === null) return -1;
       return (av - bv) * mult;
     });
-  }, [allGroups, allAssets, category, issuerFilter, search, sortBy, sortDir]);
+  }, [allGroups, allAssets, category, issuerFilter, search, sortBy, sortDir, isWatched]);
 
   const tickerItems = useMemo(() => {
     const priced = allGroups.filter(
@@ -371,8 +382,10 @@ export function DiscoverView() {
         if (sr !== 0) return sr;
         return Date.parse(b.created_at) - Date.parse(a.created_at);
       })
-      .slice(0, 4);
+      .slice(0, 3);
   }, [newsFeed]);
+
+  const featuredBaskets = useMemo(() => baskets.slice(0, 4), [baskets]);
 
   const handleSort = (col: SortKey) => {
     if (sortBy === col) {
@@ -397,8 +410,6 @@ export function DiscoverView() {
     setIssuerFilter('all');
     setSearch('');
   };
-
-  const visibleWatched = showAllWatched ? watchedAssets : watchedAssets.slice(0, 6);
 
   return (
     <div className="w-full min-w-0">
@@ -524,61 +535,73 @@ export function DiscoverView() {
         </div>
       </div>
 
-      {/* 3. Main 12-Column Market Stage: Featured Instrument + Watchlist & Spreads */}
+      {/* 3. Main 12-Column Market Stage: Compact Hero Chart + Hottest News */}
       <section className="grid grid-cols-1 xl:grid-cols-12 border-b border-white/[0.11]">
         {/* Left: Featured Asset Interactive Instrument */}
         <div className="xl:col-span-8 flex flex-col justify-between min-w-0 bg-[#060607]">
-          {/* Featured Channel Selector */}
+          {/* Featured Channel Selector + Inline Trade CTA */}
           {featuredGroups.length > 0 && (
-            <div className="border-b border-white/[0.11] bg-[#08090B] flex items-stretch overflow-x-auto divide-x divide-white/[0.11]">
-              {featuredGroups.map((g) => {
-                const active = heroAsset?.coingecko_id === g.primary.coingecko_id;
-                const clean = getCleanAssetDisplay(g.primary);
-                const label = clean.displaySymbol === 'XAU' ? 'GOLD' : clean.displaySymbol;
-                const chg = g.primary.price_change_24h;
-                const up = (chg ?? 0) >= 0;
-                return (
-                  <button
-                    key={g.key}
-                    type="button"
-                    onClick={() => {
-                      setSelectedHeroId(g.primary.coingecko_id);
-                      setHeroScrub(null);
-                    }}
-                    className={`relative px-4 sm:px-5 py-3 flex items-center gap-2.5 text-[13px] font-semibold whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer ${
-                      active
-                        ? 'bg-[#060607] text-[#F5F5F7]'
-                        : 'bg-[#08090B] text-[#A1A7B3] hover:text-[#F5F5F7] hover:bg-[#0B0C0E]'
-                    }`}
-                  >
-                    {active && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute top-0 inset-x-0 h-[2.5px] bg-[#FF4F00]"
-                      />
-                    )}
-                    <span>{label}</span>
-                    {chg !== null && (
-                      <span
-                        className={`text-[12px] tabular-nums ${
-                          up ? 'text-[#00DC82]' : 'text-[#FF453A]'
-                        }`}
-                      >
-                        {formatPercent(chg)}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+            <div className="border-b border-white/[0.11] bg-[#08090B] flex items-stretch justify-between">
+              <div className="flex items-stretch overflow-x-auto divide-x divide-white/[0.11] border-r border-white/[0.11] min-w-0">
+                {featuredGroups.map((g) => {
+                  const active = heroAsset?.coingecko_id === g.primary.coingecko_id;
+                  const clean = getCleanAssetDisplay(g.primary);
+                  const label = clean.displaySymbol === 'XAU' ? 'GOLD' : clean.displaySymbol;
+                  const chg = g.primary.price_change_24h;
+                  const up = (chg ?? 0) >= 0;
+                  return (
+                    <button
+                      key={g.key}
+                      type="button"
+                      onClick={() => {
+                        setSelectedHeroId(g.primary.coingecko_id);
+                        setHeroScrub(null);
+                      }}
+                      className={`relative px-4 sm:px-5 py-3 flex items-center gap-2.5 text-[13px] font-semibold whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer ${
+                        active
+                          ? 'bg-[#060607] text-[#F5F5F7]'
+                          : 'bg-[#08090B] text-[#A1A7B3] hover:text-[#F5F5F7] hover:bg-[#0B0C0E]'
+                      }`}
+                    >
+                      {active && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-0 inset-x-0 h-[2.5px] bg-[#FF4F00]"
+                        />
+                      )}
+                      <span>{label}</span>
+                      {chg !== null && (
+                        <span
+                          className={`text-[12px] tabular-nums ${
+                            up ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                          }`}
+                        >
+                          {formatPercent(chg)}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {heroAsset && heroClean && (
+                <Link
+                  href={`/asset/${getAssetRouteSlug(heroAsset)}`}
+                  className="te-btn-orange px-4 sm:px-5 flex items-center justify-center gap-1.5 text-[12.5px] font-bold whitespace-nowrap shrink-0 border-l border-white/[0.11]"
+                >
+                  <span>Trade {heroClean.displaySymbol}</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </Link>
+              )}
             </div>
           )}
 
-          {/* Hero Asset Stage Content */}
-          <div className="p-5 sm:p-8 flex-1 flex flex-col justify-between">
+          {/* Hero Asset Stage Content (Compact, Chart-First) */}
+          <div className="p-5 sm:px-7 sm:py-6 flex-1 flex flex-col justify-between">
             {heroAsset && heroClean && heroDisplay ? (
               <>
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-5 mb-6">
-                  <div className="flex items-start gap-3.5 min-w-0">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 mb-4">
+                  <div className="flex items-start gap-3 min-w-0">
                     <Link
                       href={`/asset/${getAssetRouteSlug(heroAsset)}`}
                       className="shrink-0 mt-0.5"
@@ -587,7 +610,7 @@ export function DiscoverView() {
                         src={heroAsset.image_url}
                         symbol={heroClean.displaySymbol}
                         name={heroClean.displayName}
-                        size={44}
+                        size={40}
                       />
                     </Link>
 
@@ -595,12 +618,12 @@ export function DiscoverView() {
                       <div className="flex items-center gap-2.5 flex-wrap">
                         <Link
                           href={`/asset/${getAssetRouteSlug(heroAsset)}`}
-                          className="group inline-flex items-baseline gap-2.5 min-w-0"
+                          className="group inline-flex items-baseline gap-2 min-w-0"
                         >
-                          <h1 className="font-pixel text-[24px] sm:text-[30px] font-bold tracking-[-0.02em] leading-[1.1] text-[#F5F5F7] group-hover:text-[#FF4F00] transition-colors">
+                          <h1 className="font-pixel text-[22px] sm:text-[28px] font-bold tracking-[-0.02em] leading-[1.1] text-[#F5F5F7] group-hover:text-[#FF4F00] transition-colors">
                             {heroClean.displayName}
                           </h1>
-                          <span className="text-[14px] font-semibold text-[#7C8391] uppercase">
+                          <span className="text-[13.5px] font-semibold text-[#7C8391] uppercase">
                             {heroClean.displaySymbol}
                           </span>
                         </Link>
@@ -625,7 +648,7 @@ export function DiscoverView() {
                         </button>
                       </div>
 
-                      <p className="text-[13.5px] text-[#A1A7B3] mt-1">
+                      <p className="text-[13px] text-[#A1A7B3] mt-0.5">
                         {CATEGORY_META[heroAsset.category].label} · Deepest Solana pool via{' '}
                         <span className="text-[#F5F5F7] font-medium">
                           {heroClean.providerShort}
@@ -638,10 +661,10 @@ export function DiscoverView() {
                   </div>
 
                   <div className="sm:text-right tabular-nums shrink-0">
-                    <div className="font-pixel text-[38px] sm:text-[50px] font-bold tracking-[-0.03em] leading-none text-[#F5F5F7]">
+                    <div className="font-pixel text-[34px] sm:text-[44px] font-bold tracking-[-0.03em] leading-none text-[#F5F5F7]">
                       {formatPrice(heroDisplay.price)}
                     </div>
-                    <div className="mt-2 flex sm:justify-end items-center gap-2 text-[14px]">
+                    <div className="mt-1.5 flex sm:justify-end items-center gap-2 text-[13.5px]">
                       <span
                         className={`font-semibold inline-flex items-center gap-1 ${
                           heroDisplay.isUp ? 'text-[#00DC82]' : 'text-[#FF453A]'
@@ -663,350 +686,252 @@ export function DiscoverView() {
                   prices={heroChartPrices}
                   loading={heroChartLoading && heroChartPrices.length < 2}
                   range={heroRange}
-                  onRangeChange={(r) => {
-                    setHeroRange(r);
-                    setHeroScrub(null);
-                  }}
+                  onRangeChange={() => {}}
                   onScrub={setHeroScrub}
-                  heightClass="h-[220px] sm:h-[260px]"
+                  showRangeBar={false}
+                  heightClass="h-[180px] sm:h-[205px]"
                 />
-
-                {/* Bottom Action & Telemetry Bar */}
-                <div className="mt-6 pt-5 border-t border-white/[0.11] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="flex items-center gap-5 sm:gap-7 flex-wrap tabular-nums text-[13px]">
-                    <div>
-                      <span className="text-[#7C8391]">24h vol </span>
-                      <span className="text-[#F5F5F7] font-semibold ml-1">
-                        {formatCompactUsd(
-                          heroGroup ? getGroupVolume24h(heroGroup) : heroAsset.volume_24h
-                        )}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <span className="text-[#7C8391]">DEX depth</span>
-                      <LiquidityMeter liquidityUsd={heroAsset.dex_liquidity_usd} />
-                    </div>
-
-                    <div>
-                      <span className="text-[#7C8391]">Today </span>
-                      <span
-                        className={`font-semibold ml-1 ${
-                          (heroAsset.price_change_24h ?? 0) >= 0
-                            ? 'text-[#00DC82]'
-                            : 'text-[#FF453A]'
-                        }`}
-                      >
-                        {formatPercent(heroAsset.price_change_24h)}
-                      </span>
-                    </div>
-                  </div>
-
-                  <Link
-                    href={`/asset/${getAssetRouteSlug(heroAsset)}`}
-                    className="te-btn-orange inline-flex items-center justify-center gap-2 px-6 py-3 text-[14px] font-bold shrink-0"
-                  >
-                    <span>Trade {heroClean.displaySymbol}</span>
-                    <ArrowUpRight className="w-4 h-4" />
-                  </Link>
-                </div>
               </>
             ) : (
-              <div className="h-[390px] flex flex-col justify-between py-2">
+              <div className="h-[280px] flex flex-col justify-between py-2">
                 <div className="flex justify-between gap-4">
-                  <div className="h-10 w-52 ravee-skeleton" />
-                  <div className="h-12 w-40 ravee-skeleton" />
+                  <div className="h-9 w-52 ravee-skeleton" />
+                  <div className="h-11 w-36 ravee-skeleton" />
                 </div>
-                <div className="h-[220px] w-full ravee-skeleton" />
-                <div className="h-10 w-full ravee-skeleton" />
+                <div className="h-[190px] w-full ravee-skeleton" />
               </div>
             )}
           </div>
         </div>
 
-        {/* Right: Watchlist + Hottest News */}
+        {/* Right: Hottest News (Compact, Matches Hero Height) */}
         <aside className="xl:col-span-4 border-t xl:border-t-0 xl:border-l border-white/[0.11] flex flex-col bg-[#060607]">
-          {/* Watchlist Panel */}
-          <div className="flex-1 flex flex-col">
-            <div className="px-5 py-3.5 te-panel-header flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Star className="w-4 h-4 fill-[#FF4F00] text-[#FF4F00]" />
-                <h2 className="font-pixel text-[14px] font-bold text-[#F5F5F7]">
-                  Watchlist
-                </h2>
-                <span className="text-[12px] text-[#7C8391] tabular-nums">
-                  ({watchedAssets.length})
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <span className="text-[11.5px] text-[#7C8391]">
-                  {syncedWithWallet ? 'Wallet synced' : 'Saved locally'}
-                </span>
-                <button
-                  type="button"
-                  onClick={openCommandPalette}
-                  aria-label="Add asset to watchlist"
-                  className="inline-flex items-center gap-1 px-2 py-1 border border-white/[0.16] hover:border-[#FF4F00] text-[11.5px] font-semibold text-[#A1A7B3] hover:text-[#F5F5F7] transition-colors cursor-pointer"
-                >
-                  <Plus className="w-3 h-3 text-[#FF4F00]" />
-                  <span>Add</span>
-                </button>
-              </div>
+          <div className="px-5 py-3 bg-[#0B0C0E] border-b border-white/[0.11] border-l-[3px] border-l-[#FF4F00] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Flame className="w-4 h-4 text-[#FF4F00]" />
+              <h2 className="font-pixel text-[14px] font-bold text-[#F5F5F7]">
+                Hottest news
+              </h2>
             </div>
-
-            <div className="divide-y divide-white/[0.06] flex-1">
-              {watchedAssets.length === 0 ? (
-                <HardwareEmptyState
-                  variant="watchlist"
-                  title="Your watchlist is empty"
-                  description="Star any stock, ETF, treasury, or commodity to monitor live prices here."
-                  action={
-                    <button
-                      type="button"
-                      onClick={openCommandPalette}
-                      className="te-btn-outline px-4 py-2 text-[13px] font-semibold cursor-pointer"
-                    >
-                      Find assets
-                    </button>
-                  }
-                />
-              ) : (
-                visibleWatched.map((asset) => {
-                  const clean = getCleanAssetDisplay(asset);
-                  const up = (asset.price_change_24h ?? 0) >= 0;
-                  return (
-                    <div
-                      key={asset.coingecko_id}
-                      onClick={() => router.push(`/asset/${getAssetRouteSlug(asset)}`)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          router.push(`/asset/${getAssetRouteSlug(asset)}`);
-                        }
-                      }}
-                      className="px-5 py-3 flex items-center justify-between gap-3 hover:bg-[#0B0C0E] transition-colors cursor-pointer group"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                        <AssetAvatar
-                          src={asset.image_url}
-                          symbol={clean.displaySymbol}
-                          name={clean.displayName}
-                          size={28}
-                        />
-                        <div className="min-w-0">
-                          <div className="text-[14px] font-semibold text-[#F5F5F7] group-hover:text-[#FF4F00] transition-colors truncate">
-                            {clean.displayName}
-                          </div>
-                          <div className="text-[12px] text-[#7C8391] truncate">
-                            {clean.displaySymbol} · {clean.providerShort}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="hidden sm:block shrink-0">
-                        <Sparkline
-                          data={asset.sparkline_7d}
-                          positive={up}
-                          width={48}
-                          height={20}
-                          strokeWidth={1.35}
-                          showFill={false}
-                        />
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <div className="text-right tabular-nums">
-                          <div className="text-[14px] font-semibold text-[#F5F5F7]">
-                            {formatPrice(asset.price_usd)}
-                          </div>
-                          <div
-                            className={`text-[12px] font-semibold ${
-                              up ? 'text-[#00DC82]' : 'text-[#FF453A]'
-                            }`}
-                          >
-                            {formatPercent(asset.price_change_24h)}
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleWatch(asset.coingecko_id);
-                          }}
-                          title="Remove from watchlist"
-                          aria-label={`Remove ${clean.displayName} from watchlist`}
-                          className="p-1.5 text-[#7C8391] hover:text-[#FF4F00] opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            {watchedAssets.length > 6 && (
-              <button
-                type="button"
-                onClick={() => setShowAllWatched((v) => !v)}
-                className="w-full py-2.5 border-t border-white/[0.08] text-[12px] font-semibold text-[#A1A7B3] hover:text-[#F5F5F7] hover:bg-[#0B0C0E] transition-colors cursor-pointer"
-              >
-                {showAllWatched
-                  ? 'Show top 6'
-                  : `Show all ${watchedAssets.length} watched`}
-              </button>
-            )}
+            <Link
+              href="/pulse"
+              className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#FF4F00] hover:underline"
+            >
+              <span>All pulse</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </Link>
           </div>
 
-          {/* Hottest News */}
-          <div className="border-t border-white/[0.11]">
-            <div className="px-5 py-3.5 bg-[#0B0C0E] border-b border-white/[0.11] border-l-[3px] border-l-[#FF4F00] flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Flame className="w-4 h-4 text-[#FF4F00]" />
-                <h2 className="font-pixel text-[14px] font-bold text-[#F5F5F7]">
-                  Hottest news
-                </h2>
-              </div>
-              <Link
-                href="/pulse"
-                className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#FF4F00] hover:underline"
-              >
-                <span>All pulse</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </Link>
+          {newsLoading ? (
+            <div className="p-5 space-y-3">
+              {[1, 2, 3].map((n) => (
+                <div key={n} className="h-16 ravee-skeleton" />
+              ))}
             </div>
-
-            {newsLoading ? (
-              <div className="p-5 space-y-3">
-                {[1, 2, 3].map((n) => (
-                  <div key={n} className="h-14 ravee-skeleton" />
-                ))}
-              </div>
-            ) : hottestNews.length === 0 ? (
-              <div className="px-5 py-8 text-center text-[13px] text-[#7C8391]">
+          ) : hottestNews.length === 0 ? (
+            <div className="px-5 py-10 text-center text-[13px] text-[#7C8391] flex-1 flex items-center justify-center">
+              <span>
                 No live headlines right now.{' '}
                 <Link href="/pulse" className="text-[#FF4F00] hover:underline">
                   Open Pulse wire
                 </Link>
-              </div>
-            ) : (
-              <div className="divide-y divide-white/[0.06]">
-                {hottestNews.map((item) => {
-                  const metrics = (item.metrics ?? {}) as Record<string, unknown>;
-                  const source =
-                    typeof metrics.source === 'string' && metrics.source
-                      ? metrics.source
-                      : 'Market Wire';
-                  const url = typeof metrics.url === 'string' ? metrics.url : null;
-                  const sentiment =
-                    typeof metrics.sentiment === 'string' ? metrics.sentiment : null;
-                  const seenSymbols = new Set<string>();
-                  const related = (item.related_asset_ids ?? [])
-                    .map((id) => assetById.get(id))
-                    .filter((a): a is RwaAsset => {
-                      if (!a) return false;
-                      const sym = getCleanAssetDisplay(a).displaySymbol;
-                      if (seenSymbols.has(sym)) return false;
-                      seenSymbols.add(sym);
-                      return true;
-                    })
-                    .slice(0, 2);
+              </span>
+            </div>
+          ) : (
+            <div className="divide-y divide-white/[0.06] flex-1">
+              {hottestNews.map((item) => {
+                const metrics = (item.metrics ?? {}) as Record<string, unknown>;
+                const source =
+                  typeof metrics.source === 'string' && metrics.source
+                    ? metrics.source
+                    : 'Market Wire';
+                const url = typeof metrics.url === 'string' ? metrics.url : null;
+                const sentiment =
+                  typeof metrics.sentiment === 'string' ? metrics.sentiment : null;
+                const seenSymbols = new Set<string>();
+                const related = (item.related_asset_ids ?? [])
+                  .map((id) => assetById.get(id))
+                  .filter((a): a is RwaAsset => {
+                    if (!a) return false;
+                    const sym = getCleanAssetDisplay(a).displaySymbol;
+                    if (seenSymbols.has(sym)) return false;
+                    seenSymbols.add(sym);
+                    return true;
+                  })
+                  .slice(0, 2);
 
-                  const body = (
-                    <>
-                      <div className="flex items-center justify-between gap-2 mb-1.5 text-[11.5px]">
-                        <div className="flex items-center gap-2 min-w-0">
-                          {sentiment && sentiment !== 'neutral' && (
-                            <span
-                              aria-hidden="true"
-                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                sentiment === 'bullish'
-                                  ? 'bg-[#00DC82]'
-                                  : 'bg-[#FF453A]'
-                              }`}
-                            />
-                          )}
-                          <span className="font-semibold text-[#FF4F00] truncate">
-                            {source}
+                const body = (
+                  <>
+                    <div className="flex items-center justify-between gap-2 mb-1 text-[11.5px]">
+                      <div className="flex items-center gap-2 min-w-0">
+                        {sentiment && sentiment !== 'neutral' && (
+                          <span
+                            aria-hidden="true"
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                              sentiment === 'bullish'
+                                ? 'bg-[#00DC82]'
+                                : 'bg-[#FF453A]'
+                            }`}
+                          />
+                        )}
+                        <span className="font-semibold text-[#FF4F00] truncate">
+                          {source}
+                        </span>
+                        {item.severity === 'high' && (
+                          <span className="px-1.5 py-0.5 bg-[#FF453A]/12 border border-[#FF453A]/30 text-[#FF453A] text-[10px] font-semibold shrink-0">
+                            Hot
                           </span>
-                          {item.severity === 'high' && (
-                            <span className="px-1.5 py-0.5 bg-[#FF453A]/12 border border-[#FF453A]/30 text-[#FF453A] text-[10.5px] font-semibold shrink-0">
-                              Hot
-                            </span>
-                          )}
-                        </div>
-                        <span className="text-[#7C8391] tabular-nums shrink-0 inline-flex items-center gap-1">
-                          {formatNewsAge(item.created_at)}
-                          <ArrowUpRight className="w-3 h-3 opacity-60 group-hover:opacity-100 group-hover:text-[#FF4F00] transition-opacity" />
+                        )}
+                      </div>
+                      <span className="text-[#7C8391] tabular-nums shrink-0 inline-flex items-center gap-1">
+                        {formatNewsAge(item.created_at)}
+                        <ArrowUpRight className="w-3 h-3 opacity-60 group-hover:opacity-100 group-hover:text-[#FF4F00] transition-opacity" />
+                      </span>
+                    </div>
+
+                    <h3 className="text-[13.5px] font-semibold text-[#F5F5F7] group-hover:text-[#FF4F00] transition-colors leading-snug line-clamp-2">
+                      {item.title}
+                    </h3>
+                  </>
+                );
+
+                return (
+                  <div
+                    key={item.id}
+                    className="px-5 py-3 hover:bg-[#0B0C0E] transition-colors group"
+                  >
+                    {url ? (
+                      <a
+                        href={url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="block"
+                      >
+                        {body}
+                      </a>
+                    ) : (
+                      <Link href="/pulse" className="block">
+                        {body}
+                      </Link>
+                    )}
+
+                    {related.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                        {related.map((a) => {
+                          const clean = getCleanAssetDisplay(a);
+                          const up = (a.price_change_24h ?? 0) >= 0;
+                          return (
+                            <Link
+                              key={a.coingecko_id}
+                              href={`/asset/${getAssetRouteSlug(a)}`}
+                              className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-[#08090B] border border-white/[0.12] hover:border-[#FF4F00] text-[11px] tabular-nums transition-colors"
+                            >
+                              <span className="font-semibold text-[#F5F5F7]">
+                                {clean.displaySymbol}
+                              </span>
+                              {a.price_change_24h !== null && (
+                                <span
+                                  className={`font-semibold ${
+                                    up ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                                  }`}
+                                >
+                                  {formatPercent(a.price_change_24h)}
+                                </span>
+                              )}
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </aside>
+      </section>
+
+      {/* 3.5. Horizontal Curated RWA Baskets Row */}
+      <section aria-label="Featured RWA baskets" className="border-b border-white/[0.11] bg-[#060607]">
+        <div className="px-4 sm:px-6 py-2.5 bg-[#0B0C0E] border-b border-white/[0.11] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Layers className="w-4 h-4 text-[#FF4F00] shrink-0" />
+            <h2 className="font-pixel text-[13.5px] font-bold text-[#F5F5F7] whitespace-nowrap">
+              Featured baskets
+            </h2>
+            <span className="hidden sm:inline text-[12px] text-[#7C8391] truncate">
+              · One-click buy or DCA into weighted RWA themes
+            </span>
+          </div>
+
+          <Link
+            href="/baskets"
+            className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#FF4F00] hover:underline whitespace-nowrap shrink-0"
+          >
+            <span>All baskets &amp; builder</span>
+            <ArrowUpRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+
+        {basketsLoading ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.11]">
+            {[1, 2, 3, 4].map((n) => (
+              <div key={n} className="p-4">
+                <div className="h-[104px] ravee-skeleton" />
+              </div>
+            ))}
+          </div>
+        ) : featuredBaskets.length > 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.11]">
+            {featuredBaskets.map((basket) => {
+              const up7d = (basket.change_7d ?? basket.change_24h ?? 0) >= 0;
+              return (
+                <Link
+                  key={basket.id}
+                  href={`/baskets/${encodeURIComponent(basket.slug)}`}
+                  className="p-4 sm:px-5 sm:py-4 bg-[#060607] hover:bg-[#0B0C0E] transition-colors flex flex-col justify-between gap-2.5 group min-w-0"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-pixel text-[15px] font-bold text-[#F5F5F7] group-hover:text-[#FF4F00] transition-colors truncate">
+                        {basket.name}
+                      </div>
+                      <div className="text-[11.5px] text-[#7C8391] truncate mt-0.5">
+                        {basket.legs.length} assets · 7D{' '}
+                        <span
+                          className={`font-semibold tabular-nums ${
+                            up7d ? 'text-[#00DC82]' : 'text-[#FF453A]'
+                          }`}
+                        >
+                          {basket.change_7d !== null ? formatPercent(basket.change_7d) : '—'}
                         </span>
                       </div>
-
-                      <h3 className="text-[14px] font-semibold text-[#F5F5F7] group-hover:text-[#FF4F00] transition-colors leading-snug line-clamp-2">
-                        {item.title}
-                      </h3>
-                    </>
-                  );
-
-                  return (
-                    <div
-                      key={item.id}
-                      className="px-5 py-3.5 hover:bg-[#0B0C0E] transition-colors group"
-                    >
-                      {url ? (
-                        <a
-                          href={url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="block"
-                        >
-                          {body}
-                        </a>
-                      ) : (
-                        <Link href="/pulse" className="block">
-                          {body}
-                        </Link>
-                      )}
-
-                      {related.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5 mt-2">
-                          {related.map((a) => {
-                            const clean = getCleanAssetDisplay(a);
-                            const up = (a.price_change_24h ?? 0) >= 0;
-                            return (
-                              <Link
-                                key={a.coingecko_id}
-                                href={`/asset/${getAssetRouteSlug(a)}`}
-                                className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-[#08090B] border border-white/[0.12] hover:border-[#FF4F00] text-[11.5px] tabular-nums transition-colors"
-                              >
-                                <span className="font-semibold text-[#F5F5F7]">
-                                  {clean.displaySymbol}
-                                </span>
-                                {a.price_change_24h !== null && (
-                                  <span
-                                    className={`font-semibold ${
-                                      up ? 'text-[#00DC82]' : 'text-[#FF453A]'
-                                    }`}
-                                  >
-                                    {formatPercent(a.price_change_24h)}
-                                  </span>
-                                )}
-                              </Link>
-                            );
-                          })}
-                        </div>
-                      )}
                     </div>
-                  );
-                })}
-              </div>
-            )}
+                    <ChangePill value={basket.change_24h} size="sm" />
+                  </div>
+
+                  {/* Mini 7D Composite Chart */}
+                  {basket.sparkline_7d.length >= 2 && (
+                    <div className="w-full overflow-hidden">
+                      <Sparkline
+                        data={basket.sparkline_7d}
+                        positive={up7d}
+                        width={220}
+                        height={34}
+                        strokeWidth={1.6}
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between text-[11.5px] text-[#7C8391] pt-1">
+                    <span className="truncate">{basket.tagline}</span>
+                    <ArrowUpRight className="w-3.5 h-3.5 shrink-0 text-[#7C8391] group-hover:text-[#FF4F00] transition-colors" />
+                  </div>
+                </Link>
+              );
+            })}
           </div>
-        </aside>
+        ) : null}
       </section>
 
       {/* 4. Full Market Discovery Directory */}
@@ -1020,16 +945,23 @@ export function DiscoverView() {
               aria-label="Asset categories"
               className="flex items-stretch overflow-x-auto divide-x divide-white/[0.11] border-r border-white/[0.11] max-w-full"
             >
-              {(['all', ...CATEGORIES] as const).map((cat) => {
+              {(['all', 'watchlist', ...CATEGORIES] as const).map((cat) => {
                 const active = category === cat;
-                const label = cat === 'all' ? 'All markets' : CATEGORY_META[cat].label;
+                const label =
+                  cat === 'all'
+                    ? 'All markets'
+                    : cat === 'watchlist'
+                      ? 'Watchlist'
+                      : CATEGORY_META[cat].label;
                 const count =
-                  issuerFilter === 'all'
-                    ? allGroups.filter((g) => cat === 'all' || g.primary.category === cat).length
-                    : allAssets.filter(
-                        (a) =>
-                          a.issuer === issuerFilter && (cat === 'all' || a.category === cat)
-                      ).length;
+                  cat === 'watchlist'
+                    ? watchedAssets.length
+                    : issuerFilter === 'all'
+                      ? allGroups.filter((g) => cat === 'all' || g.primary.category === cat).length
+                      : allAssets.filter(
+                          (a) =>
+                            a.issuer === issuerFilter && (cat === 'all' || a.category === cat)
+                        ).length;
 
                 return (
                   <button
@@ -1050,10 +982,18 @@ export function DiscoverView() {
                         className="absolute bottom-0 inset-x-0 h-[2.5px] bg-[#FF4F00]"
                       />
                     )}
-                    <CategoryIcon
-                      category={cat}
-                      className={`w-4 h-4 ${active ? 'text-[#FF4F00]' : 'text-[#7C8391]'}`}
-                    />
+                    {cat === 'watchlist' ? (
+                      <Star
+                        className={`w-3.5 h-3.5 ${
+                          active ? 'fill-[#FF4F00] text-[#FF4F00]' : 'text-[#7C8391]'
+                        }`}
+                      />
+                    ) : (
+                      <CategoryIcon
+                        category={cat}
+                        className={`w-4 h-4 ${active ? 'text-[#FF4F00]' : 'text-[#7C8391]'}`}
+                      />
+                    )}
                     <span>{label}</span>
                     <span
                       className={`tabular-nums text-[12px] ${

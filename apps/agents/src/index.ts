@@ -27,6 +27,10 @@ import {
   createCustomBasket,
   deleteCustomBasket,
   getBasketById,
+  getBasketChart,
+  getBasketNews,
+  getBasketPredictions,
+  getBasketTechnicals,
   listBaskets,
 } from './baskets.js';
 import { fetchRelatedNews, getAssetNewsCacheStats } from './asset-news.js';
@@ -455,6 +459,58 @@ app.get('/api/baskets/:id', async (c) => {
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
   }
+});
+
+app.get('/api/baskets/:id/chart', async (c) => {
+  const id = c.req.param('id').trim();
+  const days = c.req.query('days')?.trim() ?? '7';
+  if (!id) return c.json({ error: 'Basket ID is required' }, 400);
+  if (!ALLOWED_CHART_DAYS.has(days)) {
+    return c.json({ error: `Invalid days "${days}"` }, 400);
+  }
+  const basket = await getBasketById(id);
+  if (!basket) return c.json({ error: `Basket "${id}" not found` }, 404);
+  try {
+    const chart = await getBasketChart(basket, days);
+    c.header('Cache-Control', 'public, max-age=180, stale-while-revalidate=3600');
+    return c.json(chart);
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 502);
+  }
+});
+
+app.get('/api/baskets/:id/technicals', async (c) => {
+  const id = c.req.param('id').trim();
+  if (!id) return c.json({ error: 'Basket ID is required' }, 400);
+  const basket = await getBasketById(id);
+  if (!basket) return c.json({ error: `Basket "${id}" not found` }, 404);
+  try {
+    const technicals = await getBasketTechnicals(basket);
+    c.header('Cache-Control', 'public, max-age=600, stale-while-revalidate=3600');
+    return c.json(technicals);
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 502);
+  }
+});
+
+app.get('/api/baskets/:id/predictions', async (c) => {
+  const id = c.req.param('id').trim();
+  if (!id) return c.json({ error: 'Basket ID is required' }, 400);
+  const basket = await getBasketById(id);
+  if (!basket) return c.json({ predictions: [] });
+  const predictions = await getBasketPredictions(basket);
+  c.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
+  return c.json({ predictions });
+});
+
+app.get('/api/baskets/:id/news', async (c) => {
+  const id = c.req.param('id').trim();
+  if (!id) return c.json({ error: 'Basket ID is required' }, 400);
+  const basket = await getBasketById(id);
+  if (!basket) return c.json({ news: [] });
+  const news = await getBasketNews(basket);
+  c.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
+  return c.json({ news });
 });
 
 const createBasketSchema = z.object({

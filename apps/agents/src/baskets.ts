@@ -5,8 +5,18 @@ import type {
   EnrichedBasket,
   EnrichedBasketLeg,
   RwaAsset,
+  RwaAssetNewsItem,
+  RwaAssetTechnicals,
   RwaCategory,
+  RwaPredictionMarket,
 } from '@ravee/shared';
+import { fetchCoinMarketChart } from './coingecko.js';
+
+type BasketChartResponse = Awaited<ReturnType<typeof fetchCoinMarketChart>>;
+import { computeAssetTechnicals } from './technicals.js';
+import { fetchRelatedPredictions } from './predictions.js';
+import { fetchRelatedNews } from './asset-news.js';
+import { mapWithConcurrency } from './cache.js';
 import { getAssetsSnapshot } from './store.js';
 import { supabase } from './supabase.js';
 
@@ -498,4 +508,242 @@ export async function deleteCustomBasket(
   } catch {
     return true;
   }
+}
+
+export async function getBasketChart(
+  basket: EnrichedBasket,
+  days: string
+): Promise<BasketChartResponse> {
+  const legCharts = await mapWithConcurrency(basket.legs, 3, async (leg) => {
+    try {
+      const chart = await fetchCoinMarketChart(leg.coingecko_id, days);
+      return { leg, prices: chart.prices };
+    } catch {
+      return { leg, prices: [] as [number, number][] };
+    }
+  });
+
+  const valid = legCharts.filter((c) => c.prices.length >= 2);
+  if (valid.length === 0) {
+    // Fallback to stored 7d composite sparkline
+    const sp = basket.sparkline_7d ?? [];
+    const now = Date.now();
+    const spanMs = 7 * 24 * 60 * 60 * 1000;
+    const step = sp.length > 1 ? spanMs / (sp.length - 1) : 3600_000;
+    return {
+      coingecko_id: basket.id,
+      days,
+      prices: sp.map((val, idx) => [Math.round(now - spanMs + idx * step), val]),
+      market_caps: [],
+      total_volumes: [],
+      cached_at: new Date().toISOString(),
+    };
+  }
+
+  // Use the longest series' timestamps as the common grid
+  const ref = valid.reduce((best, cur) =>
+    cur.prices.length > best.prices.length ? cur : best
+  );
+  const steps = Math.min(ref.prices.length, 96);
+  const totalWeight = valid.reduce((s, v) => s + v.leg.weight_pct, 0);
+
+  const compositePrices: [number, number][] = [];
+  for (let i = 0; i < steps; i++) {
+    const ratio = steps > 1 ? i / (steps - 1) : 0;
+    const refIdx = Math.min(ref.prices.length - 1, Math.round(ratio * (ref.prices.length - 1)));
+    const ts = ref.prices[refIdx][0];
+
+    let indexVal = 0;
+    for (const item of valid) {
+      const base = item.prices[0][1];
+      const idx = Math.min(item.prices.length - 1, Math.round(ratio * (item.prices.length - 1)));
+      const cur = item.prices[idx][1];
+      const norm = base > 0 && Number.isFinite(cur) ? (cur / base) * 100 : 100;
+      indexVal += norm * (item.leg.weight_pct / totalWeight);
+    }
+    compositePrices.push([ts, Number(indexVal.toFixed(4))]);
+  }
+
+  return {
+    coingecko_id: basket.id,
+    days,
+    prices: compositePrices,
+    market_caps: [],
+    total_volumes: [],
+    cached_at: new Date().toISOString(),
+  };
+}
+
+export async function getBasketTechnicals(
+  basket: EnrichedBasket
+): Promise<RwaAssetTechnicals> {
+  const results = await mapWithConcurrency(basket.legs, 3, async (leg) => {
+    try {
+      const tech = await computeAssetTechnicals(leg.coingecko_id);
+      return { leg, tech };
+    } catch {
+      return { leg, tech: null as RwaAssetTechnicals | null };
+    }
+  });
+
+  const weightedAvg = (getter: (t: RwaAssetTechnicals) => number | null): number | null => {
+    let sum = 0;
+    let wSum = 0;
+    for (const r of results) {
+      if (!r.tech) continue;
+      const val = getter(r.tech);
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        sum += val * r.leg.weight_pct;
+        wSum += r.leg.weight_pct;
+      }
+    }
+    return wSum > 0 ? Number((sum / wSum).toFixed(2)) : null;
+  };
+
+  const rsi_14 = weightedAvg((t) => t.rsi_14);
+  const rsi_signal: RwaAssetTechnicals['rsi_signal'] =
+    rsi_14 === null
+      ? null
+      : rsi_14 <= 32
+        ? 'Oversold'
+        : rsi_14 >= 68
+          ? 'Overbought'
+          : 'Neutral';
+
+  const return_30d = weightedAvg((t) => t.return_30d);
+  const return_1y = weightedAvg((t) => t.return_1y);
+  const volatility_30d = weightedAvg((t) => t.volatility_30d);
+  const volatility_label: RwaAssetTechnicals['volatility_label'] =
+    volatility_30d === null
+      ? null
+      : volatility_30d < 18
+        ? 'Low'
+        : volatility_30d < 35
+          ? 'Moderate'
+          : 'High';
+
+  const range_52w_pct = weightedAvg((t) => t.range_52w_pct);
+
+  // Derive composite 365d/90d index range from 90d blended chart
+  const chart90 = await getBasketChart(basket, '90').catch(() => null);
+  const vals = (chart90?.prices ?? []).map((p) => p[1]).filter((v) => Number.isFinite(v));
+  const low_52w = vals.length >= 2 ? Number(Math.min(...vals).toFixed(2)) : null;
+  const high_52w = vals.length >= 2 ? Number(Math.max(...vals).toFixed(2)) : null;
+  const latestVal = vals.length > 0 ? vals[vals.length - 1] : null;
+  const computedRangePct =
+    low_52w !== null && high_52w !== null && latestVal !== null && high_52w > low_52w
+      ? Number((((latestVal - low_52w) / (high_52w - low_52w)) * 100).toFixed(1))
+      : range_52w_pct;
+
+  let bullishWeight = 0;
+  let totalTrendWeight = 0;
+  let minDays = Infinity;
+  for (const r of results) {
+    if (!r.tech) continue;
+    if (r.tech.days_available > 0 && r.tech.days_available < minDays) {
+      minDays = r.tech.days_available;
+    }
+    if (r.tech.trend_positive !== null) {
+      totalTrendWeight += r.leg.weight_pct;
+      if (r.tech.trend_positive) bullishWeight += r.leg.weight_pct;
+    }
+  }
+
+  const trend_positive =
+    totalTrendWeight > 0 ? bullishWeight / totalTrendWeight >= 0.5 : (return_30d ?? 0) >= 0;
+  const trend_label =
+    totalTrendWeight > 0
+      ? bullishWeight / totalTrendWeight >= 0.65
+        ? 'Broad Uptrend'
+        : bullishWeight / totalTrendWeight <= 0.35
+          ? 'Broad Downtrend'
+          : 'Mixed Trend'
+      : trend_positive
+        ? 'Uptrend'
+        : 'Downtrend';
+
+  return {
+    coingecko_id: basket.id,
+    rsi_14,
+    rsi_signal,
+    sma_50: null,
+    sma_200: null,
+    trend_label,
+    trend_positive,
+    high_52w,
+    low_52w,
+    range_52w_pct: computedRangePct,
+    return_30d,
+    return_1y,
+    volatility_30d,
+    volatility_label,
+    days_available: Number.isFinite(minDays) ? minDays : 90,
+    computed_at: new Date().toISOString(),
+  };
+}
+
+export async function getBasketPredictions(
+  basket: EnrichedBasket
+): Promise<RwaPredictionMarket[]> {
+  const topLegs = [...basket.legs]
+    .sort((a, b) => b.weight_pct - a.weight_pct)
+    .slice(0, 3);
+
+  const lists = await mapWithConcurrency(topLegs, 3, async (leg) => {
+    try {
+      return await fetchRelatedPredictions(leg.asset);
+    } catch {
+      return [] as RwaPredictionMarket[];
+    }
+  });
+
+  const seen = new Set<string>();
+  const merged: RwaPredictionMarket[] = [];
+  for (const list of lists) {
+    for (const pm of list) {
+      if (seen.has(pm.market_id)) continue;
+      seen.add(pm.market_id);
+      merged.push(pm);
+    }
+  }
+
+  return merged
+    .sort((a, b) => {
+      if (a.match_type !== b.match_type) {
+        return a.match_type === 'direct' ? -1 : 1;
+      }
+      return b.volume_usd - a.volume_usd;
+    })
+    .slice(0, 4);
+}
+
+export async function getBasketNews(
+  basket: EnrichedBasket
+): Promise<RwaAssetNewsItem[]> {
+  const topLegs = [...basket.legs]
+    .sort((a, b) => b.weight_pct - a.weight_pct)
+    .slice(0, 4);
+
+  const lists = await mapWithConcurrency(topLegs, 2, async (leg) => {
+    try {
+      return await fetchRelatedNews(leg.asset);
+    } catch {
+      return [] as RwaAssetNewsItem[];
+    }
+  });
+
+  const seen = new Set<string>();
+  const merged: RwaAssetNewsItem[] = [];
+  for (const list of lists) {
+    for (const item of list) {
+      const key = item.url || item.title.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(item);
+    }
+  }
+
+  return merged
+    .sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at))
+    .slice(0, 6);
 }
