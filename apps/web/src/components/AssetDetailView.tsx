@@ -7,6 +7,7 @@ import { useWallet } from '@solana/wallet-adapter-react';
 import { VersionedTransaction } from '@solana/web3.js';
 import {
   ArrowLeft,
+  Bell,
   Star,
   Share2,
   Check,
@@ -22,6 +23,7 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  getAssetRouteSlug,
   getCleanAssetDisplay,
   scoreGroupExecution,
   type RwaAsset,
@@ -51,6 +53,7 @@ import {
   shortAddress,
 } from '@/lib/format';
 import { useWatchlist } from '@/hooks/useWatchlist';
+import { useAlerts } from '@/hooks/useAlerts';
 import { useUI } from './Providers';
 import { AssetAvatar } from './AssetAvatar';
 import { LiquidityMeter } from './LiquidityMeter';
@@ -61,6 +64,7 @@ import {
   type ScrubPoint,
 } from './ScrubbablePriceChart';
 import { HardwareEmptyState, ModalDialog, PriceFlash } from './ui/Primitives';
+import { ShareBlinkModal } from './ShareBlinkModal';
 
 interface AssetDetailViewProps {
   id: string;
@@ -121,7 +125,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
   const [range, setRange] = useState<ChartRange>('7');
   const [scrubPoint, setScrubPoint] = useState<ScrubPoint | null>(null);
   const [copiedMint, setCopiedMint] = useState(false);
-  const [copiedShare, setCopiedShare] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
 
   const [tradeSide, setTradeSide] = useState<TradeSide>('buy');
   const [amountInput, setAmountInput] = useState('250');
@@ -138,7 +142,8 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
 
   const { publicKey, connected, signTransaction } = useWallet();
   const { isWatched, toggle: toggleWatch } = useWatchlist();
-  const { openCopilot, openWalletModal } = useUI();
+  const { getAlertsForAsset } = useAlerts();
+  const { openCopilot, openWalletModal, openCreateAlert } = useUI();
 
   const {
     data: detail,
@@ -535,16 +540,8 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
     }
   };
 
-  const handleShare = async () => {
-    const url = typeof window !== 'undefined' ? window.location.href : '';
-    const text = `${clean.displayName} (${clean.displaySymbol}) is ${formatPrice(asset.price_usd)} (${formatPercent(asset.price_change_24h)} today): ${url}`;
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedShare(true);
-      setTimeout(() => setCopiedShare(false), 2000);
-    } catch {
-      // ignore
-    }
+  const handleShare = () => {
+    setShareOpen(true);
   };
 
   const switchSide = (next: TradeSide) => {
@@ -951,6 +948,28 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
 
           <button
             type="button"
+            onClick={() => openCreateAlert({ asset, peers })}
+            className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[12.5px] font-semibold cursor-pointer"
+          >
+            {(() => {
+              const activeCount = getAlertsForAsset(asset.coingecko_id).filter(
+                (a) => a.status === 'active'
+              ).length;
+              return (
+                <>
+                  <Bell
+                    className={`w-3.5 h-3.5 ${
+                      activeCount > 0 ? 'text-[#FF7A00] fill-[#FF7A00]/25' : 'text-[#A1A7B3]'
+                    }`}
+                  />
+                  <span>{activeCount > 0 ? `Alerts (${activeCount})` : 'Alert'}</span>
+                </>
+              );
+            })()}
+          </button>
+
+          <button
+            type="button"
             onClick={() => toggleWatch(asset.coingecko_id)}
             className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[12.5px] font-semibold cursor-pointer"
           >
@@ -964,20 +983,11 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
 
           <button
             type="button"
-            onClick={() => void handleShare()}
+            onClick={handleShare}
             className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[12.5px] font-semibold cursor-pointer"
           >
-            {copiedShare ? (
-              <>
-                <Check className="w-3.5 h-3.5 text-[#00DC82]" />
-                <span className="text-[#00DC82]">Copied</span>
-              </>
-            ) : (
-              <>
-                <Share2 className="w-3.5 h-3.5 text-[#A1A7B3]" />
-                <span className="hidden sm:inline">Share</span>
-              </>
-            )}
+            <Share2 className="w-3.5 h-3.5 text-[#A1A7B3]" />
+            <span className="hidden sm:inline">Share</span>
           </button>
         </div>
       </div>
@@ -1874,6 +1884,23 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
           </div>
         </div>
       </ModalDialog>
+
+      <ShareBlinkModal
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        target={{
+          kind: 'asset',
+          actionId: asset.coingecko_id,
+          pagePath: `/asset/${getAssetRouteSlug(asset)}?provider=${encodeURIComponent(asset.coingecko_id)}`,
+          title: `Buy ${clean.displaySymbol}`,
+          subtitle: `${formatPrice(asset.price_usd)}${
+            asset.price_change_24h != null ? ` (${formatPercent(asset.price_change_24h)})` : ''
+          } · ${clean.providerShort}`,
+          shareText: `${clean.displaySymbol} is ${formatPrice(asset.price_usd)}${
+            asset.price_change_24h != null ? ` (${formatPercent(asset.price_change_24h)})` : ''
+          } on Solana. Buy with USDC or SOL:`,
+        }}
+      />
     </div>
   );
 }

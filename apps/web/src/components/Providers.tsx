@@ -7,7 +7,10 @@ import { ConnectionProvider, WalletProvider } from '@solana/wallet-adapter-react
 import { PhantomWalletAdapter } from '@solana/wallet-adapter-phantom';
 import { SolflareWalletAdapter } from '@solana/wallet-adapter-solflare';
 import { WatchlistProvider } from '@/hooks/useWatchlist';
+import { AlertsProvider } from '@/hooks/useAlerts';
 import type { CopilotLaunchOptions } from './CopilotDrawer';
+import type { CreateAlertTarget } from './CreateAlertModal';
+import { AlertToastStack } from './AlertsDrawer';
 
 const WalletModal = dynamic(() => import('./WalletModal').then((m) => m.WalletModal), {
   ssr: false,
@@ -18,11 +21,20 @@ const CommandPalette = dynamic(() => import('./CommandPalette').then((m) => m.Co
 const CopilotDrawer = dynamic(() => import('./CopilotDrawer').then((m) => m.CopilotDrawer), {
   ssr: false,
 });
+const AlertsDrawer = dynamic(() => import('./AlertsDrawer').then((m) => m.AlertsDrawer), {
+  ssr: false,
+});
+const CreateAlertModal = dynamic(
+  () => import('./CreateAlertModal').then((m) => m.CreateAlertModal),
+  { ssr: false }
+);
 
 interface UIContextValue {
   openWalletModal: () => void;
   openCommandPalette: () => void;
   openCopilot: (opts?: CopilotLaunchOptions) => void;
+  openAlertsDrawer: () => void;
+  openCreateAlert: (target: CreateAlertTarget) => void;
 }
 
 const UIContext = createContext<UIContextValue | null>(null);
@@ -59,9 +71,13 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const [walletModalOpen, setWalletModalOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [copilotOpen, setCopilotOpen] = useState(false);
+  const [alertsDrawerOpen, setAlertsDrawerOpen] = useState(false);
+  const [createAlertTarget, setCreateAlertTarget] = useState<CreateAlertTarget | null>(null);
   const [walletMounted, setWalletMounted] = useState(false);
   const [commandMounted, setCommandMounted] = useState(false);
   const [copilotMounted, setCopilotMounted] = useState(false);
+  const [alertsMounted, setAlertsMounted] = useState(false);
+  const [createAlertMounted, setCreateAlertMounted] = useState(false);
   const [copilotLaunch, setCopilotLaunch] = useState<CopilotLaunchOptions | null>(null);
 
   const openWalletModal = useCallback(() => {
@@ -76,9 +92,22 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   const openCopilot = useCallback((opts?: CopilotLaunchOptions) => {
     setCommandOpen(false);
+    setAlertsDrawerOpen(false);
     if (opts) setCopilotLaunch(opts);
     setCopilotMounted(true);
     setCopilotOpen(true);
+  }, []);
+
+  const openAlertsDrawer = useCallback(() => {
+    setCommandOpen(false);
+    setCopilotOpen(false);
+    setAlertsMounted(true);
+    setAlertsDrawerOpen(true);
+  }, []);
+
+  const openCreateAlert = useCallback((target: CreateAlertTarget) => {
+    setCreateAlertTarget(target);
+    setCreateAlertMounted(true);
   }, []);
 
   const consumeCopilotLaunch = useCallback(() => {
@@ -109,8 +138,10 @@ export function Providers({ children }: { children: React.ReactNode }) {
       openWalletModal,
       openCommandPalette,
       openCopilot,
+      openAlertsDrawer,
+      openCreateAlert,
     }),
-    [openWalletModal, openCommandPalette, openCopilot]
+    [openWalletModal, openCommandPalette, openCopilot, openAlertsDrawer, openCreateAlert]
   );
 
   const handleWalletError = useCallback((error: Error) => {
@@ -125,29 +156,45 @@ export function Providers({ children }: { children: React.ReactNode }) {
       <ConnectionProvider endpoint={endpoint}>
         <WalletProvider wallets={wallets} autoConnect onError={handleWalletError}>
           <WatchlistProvider>
-            <UIContext.Provider value={uiValue}>
-              {children}
-              {walletMounted && (
-                <WalletModal
-                  open={walletModalOpen}
-                  onClose={() => setWalletModalOpen(false)}
-                />
-              )}
-              {commandMounted && (
-                <CommandPalette
-                  open={commandOpen}
-                  onClose={() => setCommandOpen(false)}
-                />
-              )}
-              {copilotMounted && (
-                <CopilotDrawer
-                  open={copilotOpen}
-                  onClose={() => setCopilotOpen(false)}
-                  launchOptions={copilotLaunch}
-                  onConsumeLaunchOptions={consumeCopilotLaunch}
-                />
-              )}
-            </UIContext.Provider>
+            <AlertsProvider>
+              <UIContext.Provider value={uiValue}>
+                {children}
+                <AlertToastStack />
+                {walletMounted && (
+                  <WalletModal
+                    open={walletModalOpen}
+                    onClose={() => setWalletModalOpen(false)}
+                  />
+                )}
+                {commandMounted && (
+                  <CommandPalette
+                    open={commandOpen}
+                    onClose={() => setCommandOpen(false)}
+                  />
+                )}
+                {copilotMounted && (
+                  <CopilotDrawer
+                    open={copilotOpen}
+                    onClose={() => setCopilotOpen(false)}
+                    launchOptions={copilotLaunch}
+                    onConsumeLaunchOptions={consumeCopilotLaunch}
+                  />
+                )}
+                {alertsMounted && (
+                  <AlertsDrawer
+                    open={alertsDrawerOpen}
+                    onClose={() => setAlertsDrawerOpen(false)}
+                  />
+                )}
+                {createAlertMounted && (
+                  <CreateAlertModal
+                    open={createAlertTarget !== null}
+                    target={createAlertTarget}
+                    onClose={() => setCreateAlertTarget(null)}
+                  />
+                )}
+              </UIContext.Provider>
+            </AlertsProvider>
           </WatchlistProvider>
         </WalletProvider>
       </ConnectionProvider>

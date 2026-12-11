@@ -19,6 +19,7 @@ import {
   ChevronUp,
   ExternalLink,
   RefreshCw,
+  Share2,
   Terminal,
   Zap,
   Newspaper,
@@ -32,6 +33,7 @@ import { useUI } from './Providers';
 import { AssetAvatar } from './AssetAvatar';
 import { Sparkline } from './Sparkline';
 import { HardwareEmptyState } from './ui/Primitives';
+import { ShareBlinkModal, type ShareBlinkTarget } from './ShareBlinkModal';
 
 type FeedTab = 'all' | 'spread' | 'news' | 'alert' | 'brief';
 type MobileSection = 'wire' | 'radar';
@@ -71,6 +73,7 @@ export function PulseView() {
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   const [realtimeLive, setRealtimeLive] = useState(false);
   const [incomingCount, setIncomingCount] = useState(0);
+  const [shareTarget, setShareTarget] = useState<ShareBlinkTarget | null>(null);
 
   const {
     data: pulseItems = [],
@@ -590,6 +593,30 @@ export function PulseView() {
                                   <ArrowUpRight className="w-3.5 h-3.5" />
                                 </Link>
                               )}
+                              {primaryAsset?.solana_mint && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const c = getCleanAssetDisplay(primaryAsset);
+                                    setShareTarget({
+                                      kind: 'asset',
+                                      actionId: primaryAsset.coingecko_id,
+                                      pagePath: `/asset/${getAssetRouteSlug(primaryAsset)}?provider=${encodeURIComponent(primaryAsset.coingecko_id)}`,
+                                      title: `Buy ${c.displaySymbol}`,
+                                      subtitle: `${formatPrice(primaryAsset.price_usd)}${
+                                        primaryAsset.price_change_24h != null
+                                          ? ` (${formatPercent(primaryAsset.price_change_24h)})`
+                                          : ''
+                                      } · ${c.providerShort}`,
+                                      shareText: `${headline}. Buy ${c.displaySymbol} on Solana:`,
+                                    });
+                                  }}
+                                  className="te-btn-outline px-3 py-1.5 text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                                >
+                                  <Share2 className="w-3 h-3 text-[#A1A7B3]" />
+                                  <span>Share</span>
+                                </button>
+                              )}
                               {newsUrl && (
                                 <a
                                   href={newsUrl}
@@ -659,6 +686,31 @@ export function PulseView() {
                             </div>
                           )}
                         </div>
+                        {primaryAsset?.solana_mint && (
+                          <button
+                            type="button"
+                            aria-label={`Share ${primaryAsset.symbol.toUpperCase()} Blink`}
+                            title="Share Solana Blink"
+                            onClick={() => {
+                              const c = getCleanAssetDisplay(primaryAsset);
+                              setShareTarget({
+                                kind: 'asset',
+                                actionId: primaryAsset.coingecko_id,
+                                pagePath: `/asset/${getAssetRouteSlug(primaryAsset)}?provider=${encodeURIComponent(primaryAsset.coingecko_id)}`,
+                                title: `Buy ${c.displaySymbol}`,
+                                subtitle: `${formatPrice(primaryAsset.price_usd)}${
+                                  primaryAsset.price_change_24h != null
+                                    ? ` (${formatPercent(primaryAsset.price_change_24h)})`
+                                    : ''
+                                } · ${c.providerShort}`,
+                                shareText: `${headline}. Buy ${c.displaySymbol} on Solana:`,
+                              });
+                            }}
+                            className="w-7 h-7 flex items-center justify-center border border-white/[0.12] text-[#7C8391] hover:text-[#FF7A00] hover:border-[#FF7A00]/60 transition-colors cursor-pointer"
+                          >
+                            <Share2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
 
                         <div className="flex items-center gap-1.5">
                           <span className="text-[12px] text-[#7C8391] tabular-nums w-7 text-right hidden sm:inline">
@@ -886,6 +938,12 @@ export function PulseView() {
           </section>
         </aside>
       </div>
+
+      <ShareBlinkModal
+        open={Boolean(shareTarget)}
+        onClose={() => setShareTarget(null)}
+        target={shareTarget}
+      />
     </div>
   );
 }

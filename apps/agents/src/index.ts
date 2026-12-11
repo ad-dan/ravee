@@ -55,6 +55,16 @@ import { runWatchdog, type WatchdogRunResult } from './agents/watchdog.js';
 import { runNewsTriage, type NewsTriageResult } from './agents/news-triage.js';
 import { runMarketBrief, type BriefRunResult } from './agents/market-brief.js';
 import {
+  claimGuestAlerts,
+  createUserAlert,
+  deleteUserAlert,
+  evaluateMarketAlerts,
+  listUserAlerts,
+  markAlertEventsRead,
+  updateUserAlertStatus,
+  type AlertEvaluationResult,
+} from './alerts.js';
+import {
   createCopilotStream,
   generateCopilotReply,
   getCopilotCacheStats,
@@ -68,7 +78,7 @@ app.use(
   '*',
   cors({
     origin: env.CORS_ORIGIN === '*' ? '*' : env.CORS_ORIGIN.split(',').map((s) => s.trim()),
-    allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
+    allowMethods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
     allowHeaders: ['Content-Type', 'Authorization'],
   })
 );
@@ -78,6 +88,7 @@ let lastSyncError: string | null = null;
 let lastWatchdogResult: WatchdogRunResult | null = null;
 let lastNewsResult: NewsTriageResult | null = null;
 let lastBriefResult: BriefRunResult | null = null;
+let lastAlertsEvalResult: AlertEvaluationResult | null = null;
 
 const VALID_PULSE_KINDS = new Set<PulseKind>(['brief', 'alert', 'spread', 'news']);
 const VALID_PULSE_SEVERITIES = new Set<PulseSeverity>(['info', 'notable', 'high']);
@@ -157,6 +168,7 @@ app.get('/health', (c) => {
     last_watchdog: lastWatchdogResult,
     last_news: lastNewsResult,
     last_brief: lastBriefResult,
+    last_alerts_eval: lastAlertsEvalResult,
   });
 });
 
@@ -754,6 +766,139 @@ app.post('/api/pulse/brief', async (c) => {
   }
 });
 
+// ─────────────────────────────────────────────────────────────
+// Realtime In-App User Alerts (Guest + Wallet)
+// ─────────────────────────────────────────────────────────────
+
+const ownerIdSchema = z.string().trim().min(8).max(80);
+
+const createAlertBodySchema = z.object({
+  owner_id: ownerIdSchema,
+  coingecko_id: z.string().trim().min(1).max(120),
+  kind: z.enum(['price_above', 'price_below', 'pct_move', 'spread_gt', 'news_impact']),
+  threshold: z.number().finite().positive().nullable().optional(),
+});
+
+const patchAlertBodySchema = z.object({
+  owner_id: ownerIdSchema,
+  status: z.enum(['active', 'paused']),
+});
+
+const markEventsReadSchema = z.object({
+  owner_id: ownerIdSchema,
+  event_id: z.string().uuid().optional(),
+});
+
+const claimAlertsSchema = z.object({
+  from_owner_id: ownerIdSchema,
+  to_owner_id: ownerIdSchema,
+});
+
+app.get('/api/alerts', async (c) => {
+  const owner = c.req.query('owner')?.trim() ?? '';
+  const parsed = ownerIdSchema.safeParse(owner);
+  if (!parsed.success) {
+    return c.json({ error: 'Valid owner query param is required.' }, 400);
+  }
+  try {
+    const data = await listUserAlerts(parsed.data);
+    c.header('Cache-Control', 'no-store');
+    return c.json(data);
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+  }
+});
+
+app.post('/api/alerts', async (c) => {
+  const raw = await c.req.json().catch(() => null);
+  const parsed = createAlertBodySchema.safeParse(raw);
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid alert request', details: parsed.error.flatten() }, 400);
+  }
+  try {
+    const alert = await createUserAlert(parsed.data);
+    // Evaluate immediately in background if it's a market rule (triggers instantly if already crossed)
+    if (alert.kind !== 'news_impact') {
+      void evaluateMarketAlerts().then((r) => {
+        lastAlertsEvalResult = r;
+      }).catch(() => {});
+    }
+    return c.json({ alert }, 201);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const status = msg.includes('not found') ? 404 : 400;
+    return c.json({ error: msg }, status);
+  }
+});
+
+app.patch('/api/alerts/:id', async (c) => {
+  const alertId = c.req.param('id');
+  const raw = await c.req.json().catch(() => null);
+  const parsed = patchAlertBodySchema.safeParse(raw);
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid status update' }, 400);
+  }
+  try {
+    const alert = await updateUserAlertStatus(alertId, parsed.data.owner_id, parsed.data.status);
+    return c.json({ alert });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+  }
+});
+
+app.delete('/api/alerts/:id', async (c) => {
+  const alertId = c.req.param('id');
+  const owner = c.req.query('owner')?.trim() ?? '';
+  const parsed = ownerIdSchema.safeParse(owner);
+  if (!parsed.success) {
+    return c.json({ error: 'Valid owner query param is required.' }, 400);
+  }
+  try {
+    await deleteUserAlert(alertId, parsed.data);
+    return c.json({ deleted: true });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+  }
+});
+
+app.post('/api/alerts/events/read', async (c) => {
+  const raw = await c.req.json().catch(() => null);
+  const parsed = markEventsReadSchema.safeParse(raw);
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid read request' }, 400);
+  }
+  try {
+    await markAlertEventsRead(parsed.data.owner_id, parsed.data.event_id);
+    return c.json({ ok: true });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+  }
+});
+
+app.post('/api/alerts/claim', async (c) => {
+  const raw = await c.req.json().catch(() => null);
+  const parsed = claimAlertsSchema.safeParse(raw);
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid claim request' }, 400);
+  }
+  try {
+    const result = await claimGuestAlerts(parsed.data.from_owner_id, parsed.data.to_owner_id);
+    return c.json(result);
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+  }
+});
+
+app.post('/api/alerts/evaluate', async (c) => {
+  try {
+    const result = await evaluateMarketAlerts();
+    lastAlertsEvalResult = result;
+    return c.json(result);
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+  }
+});
+
 app.post('/api/copilot', async (c) => {
   const raw = await c.req.json().catch(() => null);
   const parsed = copilotBodySchema.safeParse(raw);
@@ -870,6 +1015,11 @@ async function runScheduledSync() {
       lastWatchdogResult = await runWatchdog();
     } catch (wErr) {
       console.error('[scheduler] Watchdog failed:', wErr instanceof Error ? wErr.message : wErr);
+    }
+    try {
+      lastAlertsEvalResult = await evaluateMarketAlerts();
+    } catch (aErr) {
+      console.error('[scheduler] Alerts eval failed:', aErr instanceof Error ? aErr.message : aErr);
     }
     void prewarmFeaturedAssets();
   } catch (err) {

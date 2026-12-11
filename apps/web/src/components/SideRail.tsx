@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import { useWallet } from '@solana/wallet-adapter-react';
 import {
   Activity,
+  Bell,
   Layers,
   Zap,
   Newspaper,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import { RaveeMark } from './RaveeMark';
 import { useUI } from './Providers';
+import { useAlerts } from '@/hooks/useAlerts';
 import { getMarketClockStatus, shortAddress, type MarketClockStatus } from '@/lib/format';
 
 const NAV_ITEMS = [
@@ -30,7 +32,9 @@ const NAV_ITEMS = [
 export function SideRail() {
   const pathname = usePathname();
   const { publicKey, connected, disconnect } = useWallet();
-  const { openWalletModal, openCommandPalette, openCopilot } = useUI();
+  const { openWalletModal, openCommandPalette, openCopilot, openAlertsDrawer } = useUI();
+  const { unreadCount, alerts } = useAlerts();
+  const activeAlertCount = alerts.filter((a) => a.status === 'active').length;
   const [clock, setClock] = useState<MarketClockStatus | null>(null);
 
   useEffect(() => {
@@ -106,6 +110,34 @@ export function SideRail() {
             >
               <Search className="w-[18px] h-[18px]" />
               <span className="text-[11px] font-semibold leading-none">Search</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={openAlertsDrawer}
+              title={
+                unreadCount > 0
+                  ? `${unreadCount} unread alert${unreadCount === 1 ? '' : 's'}`
+                  : `Alerts (${activeAlertCount} active)`
+              }
+              aria-label="Open alerts"
+              className="relative h-[68px] w-full bg-[#060607] text-[#A1A7B3] hover:bg-[#0B0C0E] hover:text-[#F5F5F7] flex flex-col items-center justify-center gap-1.5 transition-[background-color,color] duration-150 cursor-pointer"
+            >
+              <div className="relative">
+                <Bell
+                  className={`w-[18px] h-[18px] ${
+                    unreadCount > 0 ? 'text-[#FF7A00]' : ''
+                  }`}
+                />
+                {unreadCount > 0 ? (
+                  <span className="absolute -top-1.5 -right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-[#FF7A00] text-[#060607] text-[10px] font-bold flex items-center justify-center tabular-nums leading-none">
+                    {unreadCount > 9 ? '9+' : unreadCount}
+                  </span>
+                ) : activeAlertCount > 0 ? (
+                  <span className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-[#00DC82]" />
+                ) : null}
+              </div>
+              <span className="text-[11px] font-semibold leading-none">Alerts</span>
             </button>
 
             <button
@@ -197,6 +229,22 @@ export function SideRail() {
         </Link>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={openAlertsDrawer}
+            aria-label="Open alerts"
+            className="relative te-btn-outline min-h-[38px] w-[38px] flex items-center justify-center cursor-pointer"
+          >
+            <Bell className={`w-4 h-4 ${unreadCount > 0 ? 'text-[#FF7A00]' : 'text-[#A1A7B3]'}`} />
+            {unreadCount > 0 ? (
+              <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-[#FF7A00] text-[#060607] text-[10px] font-bold flex items-center justify-center tabular-nums leading-none">
+                {unreadCount > 9 ? '9+' : unreadCount}
+              </span>
+            ) : activeAlertCount > 0 ? (
+              <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#00DC82]" />
+            ) : null}
+          </button>
+
           <button
             type="button"
             onClick={openCommandPalette}

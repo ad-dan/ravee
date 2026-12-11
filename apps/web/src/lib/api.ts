@@ -1,7 +1,10 @@
 import type {
+  AlertStatus,
+  AlertsSnapshotResponse,
   CopilotCitation,
   CopilotIntent,
   CopilotRequest,
+  CreateAlertRequest,
   CreateBasketRequest,
   DcaCancelRequest,
   DcaCancelResponse,
@@ -15,6 +18,8 @@ import type {
   KaminoUserPosition,
   PulseKind,
   PulseSeverity,
+  RwaAlert,
+  RwaAlertEvent,
   RwaAsset,
   RwaAssetNewsItem,
   RwaAssetTechnicals,
@@ -719,5 +724,207 @@ export async function streamCopilot(
     }
   } finally {
     reader.releaseLock();
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// Realtime In-App User Alerts API
+// ─────────────────────────────────────────────────────────────
+
+export async function fetchUserAlerts(ownerId: string): Promise<AlertsSnapshotResponse> {
+  const fromAgents = await fetchFromAgents<AlertsSnapshotResponse>(
+    `/api/alerts?owner=${encodeURIComponent(ownerId)}`,
+    5000
+  );
+  if (fromAgents) return fromAgents;
+
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    return { alerts: [], events: [], unread_count: 0 };
+  }
+
+  const [alertsRes, eventsRes] = await Promise.all([
+    supabase
+      .from('ravee_alerts')
+      .select('*')
+      .eq('owner_id', ownerId)
+      .order('created_at', { ascending: false })
+      .limit(100),
+    supabase
+      .from('ravee_alert_events')
+      .select('*')
+      .eq('owner_id', ownerId)
+      .order('created_at', { ascending: false })
+      .limit(60),
+  ]);
+
+  const alerts = ((alertsRes.data ?? []) as RwaAlert[]);
+  const events = ((eventsRes.data ?? []) as RwaAlertEvent[]);
+  const unread_count = events.reduce((acc, e) => acc + (e.read ? 0 : 1), 0);
+  return { alerts, events, unread_count };
+}
+
+export async function createAlertApi(
+  body: CreateAlertRequest,
+  fallbackAsset?: { symbol: string; name: string; underlying_ticker: string | null }
+): Promise<RwaAlert> {
+  try {
+    const res = await requestAgentsJson<{ alert?: RwaAlert; error?: string }>(
+      '/api/alerts',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      8000
+    );
+    if (res.ok && res.data?.alert) {
+      return res.data.alert;
+    }
+    if (res.status >= 400 && res.status < 500 && res.data?.error) {
+      throw new Error(res.data.error);
+    }
+  } catch (err) {
+    // Fall through to Supabase direct insert only on network/server failure
+    if (err instanceof Error && !err.message.includes('Could not reach') && !err.message.includes('timed out')) {
+      throw err;
+    }
+  }
+
+  const supabase = getSupabaseClient();
+  if (!supabase || !fallbackAsset) {
+    throw new Error('Could not create alert. Please try again.');
+  }
+
+  const { data, error } = await supabase
+    .from('ravee_alerts')
+    .insert({
+      owner_id: body.owner_id,
+      coingecko_id: body.coingecko_id,
+      symbol: fallbackAsset.symbol,
+      asset_name: fallbackAsset.name,
+      underlying_ticker: fallbackAsset.underlying_ticker,
+      kind: body.kind,
+      threshold: body.kind === 'news_impact' ? null : (body.threshold ?? null),
+      status: 'active',
+    })
+    .select('*')
+    .single();
+
+  if (error || !data) {
+    throw new Error(error?.message ?? 'Failed to save alert.');
+  }
+  return data as RwaAlert;
+}
+
+export async function updateAlertStatusApi(
+  alertId: string,
+  ownerId: string,
+  status: Extract<AlertStatus, 'active' | 'paused'>
+): Promise<RwaAlert> {
+  try {
+    const res = await requestAgentsJson<{ alert?: RwaAlert; error?: string }>(
+      `/api/alerts/${encodeURIComponent(alertId)}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ owner_id: ownerId, status }),
+      },
+      8000
+    );
+    if (res.ok && res.data?.alert) return res.data.alert;
+  } catch {
+    // fallback to Supabase
+  }
+
+  const supabase = getSupabaseClient();
+  if (!supabase) throw new Error('Could not update alert.');
+  const { data, error } = await supabase
+    .from('ravee_alerts')
+    .update({ status })
+    .eq('id', alertId)
+    .eq('owner_id', ownerId)
+    .select('*')
+    .single();
+
+  if (error || !data) throw new Error(error?.message ?? 'Failed to update alert.');
+  return data as RwaAlert;
+}
+
+export async function deleteAlertApi(alertId: string, ownerId: string): Promise<void> {
+  try {
+    const res = await requestAgentsJson<{ deleted?: boolean }>(
+      `/api/alerts/${encodeURIComponent(alertId)}?owner=${encodeURIComponent(ownerId)}`,
+      { method: 'DELETE' },
+      8000
+    );
+    if (res.ok) return;
+  } catch {
+    // fallback to Supabase
+  }
+
+  const supabase = getSupabaseClient();
+  if (!supabase) return;
+  await supabase
+    .from('ravee_alerts')
+    .delete()
+    .eq('id', alertId)
+    .eq('owner_id', ownerId);
+}
+
+export async function markAlertEventsReadApi(
+  ownerId: string,
+  eventId?: string
+): Promise<void> {
+  try {
+    const res = await requestAgentsJson<{ ok?: boolean }>(
+      '/api/alerts/events/read',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ owner_id: ownerId, event_id: eventId }),
+      },
+      8000
+    );
+    if (res.ok) return;
+  } catch {
+    // fallback to Supabase
+  }
+
+  const supabase = getSupabaseClient();
+  if (!supabase) return;
+  let query = supabase
+    .from('ravee_alert_events')
+    .update({ read: true })
+    .eq('owner_id', ownerId)
+    .eq('read', false);
+  if (eventId) query = query.eq('id', eventId);
+  await query;
+}
+
+export async function claimGuestAlertsApi(
+  fromOwnerId: string,
+  toOwnerId: string
+): Promise<void> {
+  try {
+    await requestAgentsJson<{ migrated_alerts?: number }>(
+      '/api/alerts/claim',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from_owner_id: fromOwnerId, to_owner_id: toOwnerId }),
+      },
+      8000
+    );
+  } catch {
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    await Promise.all([
+      supabase.from('ravee_alerts').update({ owner_id: toOwnerId }).eq('owner_id', fromOwnerId),
+      supabase
+        .from('ravee_alert_events')
+        .update({ owner_id: toOwnerId })
+        .eq('owner_id', fromOwnerId),
+    ]);
   }
 }

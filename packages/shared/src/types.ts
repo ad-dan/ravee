@@ -48,6 +48,62 @@ export interface RwaWatchlistItem {
   created_at: string;
 }
 
+export type AlertKind =
+  | 'price_above'
+  | 'price_below'
+  | 'pct_move'
+  | 'spread_gt'
+  | 'news_impact';
+
+export type AlertStatus = 'active' | 'triggered' | 'paused';
+
+export interface RwaAlert {
+  id: string;
+  owner_id: string;
+  coingecko_id: string;
+  symbol: string;
+  asset_name: string;
+  underlying_ticker: string | null;
+  kind: AlertKind;
+  threshold: number | null;
+  status: AlertStatus;
+  trigger_count: number;
+  last_triggered_at: string | null;
+  last_trigger_summary: string | null;
+  last_trigger_value: number | null;
+  created_at: string;
+}
+
+export interface RwaAlertEvent {
+  id: string;
+  alert_id: string | null;
+  owner_id: string;
+  coingecko_id: string;
+  symbol: string;
+  asset_name: string;
+  kind: AlertKind;
+  severity: PulseSeverity;
+  title: string;
+  summary: string;
+  metric_value: number | null;
+  pulse_item_id: string | null;
+  read: boolean;
+  created_at: string;
+}
+
+export interface CreateAlertRequest {
+  owner_id: string;
+  coingecko_id: string;
+  kind: AlertKind;
+  threshold?: number | null;
+}
+
+export interface AlertsSnapshotResponse {
+  alerts: RwaAlert[];
+  events: RwaAlertEvent[];
+  unread_count: number;
+}
+
 export interface CopilotMessage {
   role: 'user' | 'assistant';
   content: string;

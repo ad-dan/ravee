@@ -2,6 +2,7 @@ import type { PulseSentiment, PulseSeverity, RwaAsset } from '@ravee/shared';
 import { fetchAllNewsCandidates, type RawNewsArticle } from '../news-sources.js';
 import { getAssetsSnapshot, invalidatePulseCache } from '../store.js';
 import { supabase } from '../supabase.js';
+import { evaluateNewsAlerts, type InsertedNewsPulseItem } from '../alerts.js';
 
 export interface NewsTriageResult {
   fetched: number;
@@ -206,11 +207,24 @@ export async function runNewsTriage(): Promise<NewsTriageResult> {
   });
 
   if (inserts.length > 0) {
-    const { error: insertErr } = await supabase.from('ravee_pulse_items').insert(inserts);
+    const { data: insertedRows, error: insertErr } = await supabase
+      .from('ravee_pulse_items')
+      .insert(inserts)
+      .select('id, severity, title, summary, related_asset_ids, metrics');
     if (insertErr) {
       throw new Error(`News triage failed inserting items: ${insertErr.message}`);
     }
     invalidatePulseCache();
+    if (insertedRows && insertedRows.length > 0) {
+      try {
+        await evaluateNewsAlerts(insertedRows as InsertedNewsPulseItem[]);
+      } catch (alertErr) {
+        console.warn(
+          '[news-triage] News alert evaluation failed:',
+          alertErr instanceof Error ? alertErr.message : alertErr
+        );
+      }
+    }
   }
 
   console.log(

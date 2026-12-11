@@ -55,6 +55,7 @@ import {
   type ScrubPoint,
 } from './ScrubbablePriceChart';
 import { ChangePill, HardwareEmptyState, ModalDialog } from './ui/Primitives';
+import { ShareBlinkModal } from './ShareBlinkModal';
 
 type BasketMode = 'buy' | 'dca';
 
@@ -131,7 +132,7 @@ export function BasketDetailView({ id }: { id: string }) {
 
   const [range, setRange] = useState<ChartRange>('7');
   const [scrubPoint, setScrubPoint] = useState<ScrubPoint | null>(null);
-  const [copiedShare, setCopiedShare] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [mobileTradeOpen, setMobileTradeOpen] = useState(false);
 
   const [mode, setMode] = useState<BasketMode>('buy');
@@ -334,17 +335,9 @@ export function BasketDetailView({ id }: { id: string }) {
     }
   };
 
-  const handleShare = async () => {
+  const handleShare = () => {
     if (!basket) return;
-    const url = typeof window !== 'undefined' ? window.location.href : '';
-    const text = `${basket.name} (${basket.legs.length} Solana RWAs) on Ravee: ${url}`;
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedShare(true);
-      setTimeout(() => setCopiedShare(false), 1800);
-    } catch {
-      // ignore
-    }
+    setShareOpen(true);
   };
 
   const handleDelete = async () => {
@@ -859,20 +852,11 @@ export function BasketDetailView({ id }: { id: string }) {
 
           <button
             type="button"
-            onClick={() => void handleShare()}
+            onClick={handleShare}
             className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[12.5px] font-semibold cursor-pointer"
           >
-            {copiedShare ? (
-              <>
-                <Check className="w-3.5 h-3.5 text-[#00DC82]" />
-                <span className="text-[#00DC82]">Copied</span>
-              </>
-            ) : (
-              <>
-                <Share2 className="w-3.5 h-3.5 text-[#A1A7B3]" />
-                <span className="hidden sm:inline">Share</span>
-              </>
-            )}
+            <Share2 className="w-3.5 h-3.5 text-[#A1A7B3]" />
+            <span className="hidden sm:inline">Share</span>
           </button>
         </div>
       </div>
@@ -1443,6 +1427,22 @@ export function BasketDetailView({ id }: { id: string }) {
           {renderTradeTicket()}
         </div>
       </ModalDialog>
+
+      <ShareBlinkModal
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        target={{
+          kind: 'basket',
+          actionId: basket.slug || basket.id,
+          pagePath: `/baskets/${encodeURIComponent(basket.slug || basket.id)}`,
+          title: `Buy ${basket.name}`,
+          subtitle: `${basket.legs
+            .slice(0, 4)
+            .map((l) => `${Math.round(l.weight_pct)}% ${l.asset?.symbol.toUpperCase() ?? ''}`)
+            .join(' · ')}`,
+          shareText: `Buy ${basket.name} (${basket.legs.length} assets) on Solana with USDC or SOL:`,
+        }}
+      />
     </div>
   );
 }
