@@ -112,10 +112,6 @@ export function formatCurrencyAmount(amount: number, currency: BlinkInputCurrenc
   return `${Number(amount.toFixed(4))} SOL`;
 }
 
-export function buildDialToUrl(actionUrl: string): string {
-  return `https://dial.to/?action=${encodeURIComponent(`solana-action:${actionUrl}`)}`;
-}
-
 export function buildXShareUrl(text: string, url: string): string {
   const params = new URLSearchParams({ text, url });
   return `https://x.com/intent/tweet?${params.toString()}`;
