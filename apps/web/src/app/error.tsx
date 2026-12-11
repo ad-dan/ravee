@@ -32,7 +32,7 @@ export default function GlobalRouteError({
               <span>Try again</span>
             </button>
             <Link
-              href="/"
+              href="/markets"
               className="te-btn-outline px-4 py-2.5 text-[13.5px] font-semibold inline-flex items-center gap-1.5"
             >
               <ArrowLeft className="w-4 h-4" />

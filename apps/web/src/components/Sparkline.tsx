@@ -9,6 +9,7 @@ interface SparklineProps {
   height?: number;
   strokeWidth?: number;
   showFill?: boolean;
+  className?: string;
 }
 
 export function Sparkline({
@@ -18,6 +19,7 @@ export function Sparkline({
   height = 28,
   strokeWidth = 1.45,
   showFill = true,
+  className = '',
 }: SparklineProps) {
   const gradId = useId();
 
@@ -76,7 +78,13 @@ export function Sparkline({
 
   if (!path) {
     return (
-      <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
+      <svg
+        width={width}
+        height={height}
+        viewBox={`0 0 ${width} ${height}`}
+        className={className}
+        aria-hidden="true"
+      >
         <line
           x1="2"
           y1={height / 2}
@@ -95,7 +103,7 @@ export function Sparkline({
       width={width}
       height={height}
       viewBox={`0 0 ${width} ${height}`}
-      className="overflow-visible"
+      className={`overflow-visible ${className}`}
       aria-hidden="true"
     >
       {showFill && (

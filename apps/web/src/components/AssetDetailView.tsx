@@ -472,7 +472,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
                 </button>
               )}
               <Link
-                href="/"
+                href="/markets"
                 className={`${
                   isError ? 'te-btn-outline' : 'te-btn-orange'
                 } inline-flex items-center gap-2 px-5 py-3 text-[14px] font-bold`}
@@ -925,7 +925,7 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
       {/* Top Breadcrumb Bar */}
       <div className="border-b border-white/[0.11] bg-[#0B0C0E] px-4 sm:px-8 h-[56px] flex items-center justify-between gap-2">
         <Link
-          href="/"
+          href="/markets"
           className="inline-flex items-center gap-1.5 sm:gap-2 text-[13.5px] text-[#A1A7B3] hover:text-[#F5F5F7] transition-colors min-w-0 shrink-0"
         >
           <ArrowLeft className="w-4 h-4 shrink-0" />

@@ -2,8 +2,14 @@ import type { Metadata, Viewport } from 'next';
 import { Doto, Geist } from 'next/font/google';
 import './globals.css';
 import { Providers } from '@/components/Providers';
-import { SideRail } from '@/components/SideRail';
-import { RaveeMark } from '@/components/RaveeMark';
+import { AppShell } from '@/components/AppShell';
+import {
+  DEFAULT_DESCRIPTION,
+  DEFAULT_TITLE,
+  getSiteUrl,
+  SEO_KEYWORDS,
+  SITE_NAME,
+} from '@/lib/seo';
 
 const geist = Geist({
   subsets: ['latin'],
@@ -18,17 +24,94 @@ const doto = Doto({
   display: 'swap',
 });
 
+const siteUrl = getSiteUrl();
+
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
   themeColor: '#060607',
+  colorScheme: 'dark',
 };
 
 export const metadata: Metadata = {
-  title: 'ravee · real-world markets on solana',
-  description:
-    'Track and trade US stocks, ETFs, bonds, and gold on Solana, 24/7.',
+  metadataBase: new URL(siteUrl),
+  title: {
+    default: DEFAULT_TITLE,
+    template: '%s · Ravee',
+  },
+  description: DEFAULT_DESCRIPTION,
+  applicationName: SITE_NAME,
+  keywords: SEO_KEYWORDS,
+  authors: [{ name: SITE_NAME, url: siteUrl }],
+  creator: SITE_NAME,
+  publisher: SITE_NAME,
+  category: 'finance',
+  alternates: {
+    canonical: '/',
+  },
+  formatDetection: {
+    telephone: false,
+    email: false,
+    address: false,
+  },
+  openGraph: {
+    type: 'website',
+    locale: 'en_US',
+    url: '/',
+    siteName: SITE_NAME,
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      'max-video-preview': -1,
+      'max-image-preview': 'large',
+      'max-snippet': -1,
+    },
+  },
+  icons: {
+    icon: [{ url: '/icon.svg', type: 'image/svg+xml' }],
+    shortcut: ['/icon.svg'],
+  },
+};
+
+const JSON_LD = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'WebSite',
+      '@id': `${siteUrl}/#website`,
+      url: siteUrl,
+      name: SITE_NAME,
+      description: DEFAULT_DESCRIPTION,
+      inLanguage: 'en-US',
+    },
+    {
+      '@type': 'WebApplication',
+      '@id': `${siteUrl}/#app`,
+      name: DEFAULT_TITLE,
+      url: `${siteUrl}/markets`,
+      applicationCategory: 'FinanceApplication',
+      operatingSystem: 'Any',
+      browserRequirements: 'Requires JavaScript',
+      description: DEFAULT_DESCRIPTION,
+      offers: {
+        '@type': 'Offer',
+        price: '0',
+        priceCurrency: 'USD',
+      },
+    },
+  ],
 };
 
 export default function RootLayout({
@@ -39,24 +122,14 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${geist.variable} ${doto.variable} dark`}>
       <body className="min-h-screen bg-[#060607] text-[#F5F5F7] antialiased">
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(JSON_LD).replace(/</g, '\\u003c'),
+          }}
+        />
         <Providers>
-          <SideRail />
-          <div className="min-h-screen flex flex-col md:pl-[76px] pb-[calc(4.25rem+env(safe-area-inset-bottom,0px))] md:pb-0">
-            <main className="flex-1 min-w-0">{children}</main>
-            <footer className="border-t border-white/[0.11] bg-[#060607]">
-              <div className="px-5 sm:px-8 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <RaveeMark size={18} />
-                  <span className="font-pixel text-[15px] font-bold tracking-[-0.02em] text-[#F5F5F7] lowercase">
-                    ravee
-                  </span>
-                </div>
-                <div className="text-[12px] text-[#7C8391]">
-                  Data: CoinGecko &amp; GeckoTerminal
-                </div>
-              </div>
-            </footer>
-          </div>
+          <AppShell>{children}</AppShell>
         </Providers>
       </body>
     </html>

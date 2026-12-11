@@ -557,7 +557,7 @@ export function PortfolioView() {
                   description="Star any asset to watch it here."
                   action={
                     <Link
-                      href="/"
+                      href="/markets"
                       className="te-btn-outline inline-flex items-center gap-1.5 px-4 py-2 text-[13px] font-semibold"
                     >
                       Browse markets <ArrowUpRight className="w-3.5 h-3.5" />
@@ -840,7 +840,7 @@ export function PortfolioView() {
                 action={
                   <div className="flex flex-wrap items-center justify-center gap-3">
                     <Link
-                      href="/"
+                      href="/markets"
                       className="te-btn-orange inline-flex items-center gap-1.5 px-5 py-2.5 text-[13.5px] font-bold"
                     >
                       Browse markets <ArrowUpRight className="w-4 h-4" />

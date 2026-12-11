@@ -20,7 +20,7 @@ import { useUI } from './Providers';
 import { getMarketClockStatus, shortAddress, type MarketClockStatus } from '@/lib/format';
 
 const NAV_ITEMS = [
-  { href: '/', label: 'Markets', icon: Activity },
+  { href: '/markets', label: 'Markets', icon: Activity },
   { href: '/baskets', label: 'Baskets', icon: Layers },
   { href: '/leverage', label: 'Leverage', icon: Zap },
   { href: '/news', label: 'News', icon: Newspaper },
@@ -40,8 +40,8 @@ export function SideRail() {
   }, []);
 
   const isActive = (href: string) =>
-    href === '/'
-      ? pathname === '/' || pathname.startsWith('/asset/')
+    href === '/markets'
+      ? pathname === '/markets' || pathname.startsWith('/asset/')
       : pathname.startsWith(href);
 
   return (
