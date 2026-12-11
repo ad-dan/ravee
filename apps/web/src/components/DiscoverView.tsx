@@ -524,12 +524,7 @@ export function DiscoverView() {
 
           <button
             type="button"
-            onClick={() =>
-              openCopilot({
-                initialPrompt:
-                  "Summarize today's biggest price moves and price gaps.",
-              })
-            }
+            onClick={() => openCopilot()}
             className="te-btn-outline inline-flex items-center gap-2 px-3.5 py-1.5 text-[13px] font-semibold cursor-pointer"
           >
             <Terminal className="w-3.5 h-3.5 text-[#FF7A00]" />

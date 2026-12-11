@@ -937,7 +937,6 @@ export function AssetDetailView({ id }: AssetDetailViewProps) {
             onClick={() =>
               openCopilot({
                 activeAssetId: asset.coingecko_id,
-                initialPrompt: `Compare issuers for ${clean.displayName} (${asset.symbol.toUpperCase()}). Which has the best price and liquidity?`,
               })
             }
             className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[12.5px] font-semibold cursor-pointer"

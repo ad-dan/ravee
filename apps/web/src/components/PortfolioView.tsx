@@ -430,12 +430,7 @@ export function PortfolioView() {
           {showPortfolioView && holdings.length > 0 && (
             <button
               type="button"
-              onClick={() =>
-                openCopilot({
-                  initialPrompt:
-                    'Review my portfolio. Point out concentration risk, low liquidity, or cheaper issuers.',
-                })
-              }
+              onClick={() => openCopilot()}
               className="te-btn-outline inline-flex items-center gap-2 px-4 py-2 text-[13px] font-semibold cursor-pointer"
             >
               <Terminal className="w-3.5 h-3.5 text-[#FF7A00]" />

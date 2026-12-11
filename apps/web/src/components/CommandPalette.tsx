@@ -309,7 +309,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
             onClick={() => {
               const q = query.trim();
               onClose();
-              openCopilot({ initialPrompt: q });
+              openCopilot({ suggestedPrompts: [q] });
             }}
             className="w-full px-5 py-3 border-t border-white/[0.11] bg-[#0B0C0E] hover:bg-[#FF7A00] text-[#FF7A00] hover:text-[#060607] flex items-center justify-between text-[13px] font-semibold transition-colors duration-150 cursor-pointer"
           >

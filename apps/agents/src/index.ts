@@ -98,11 +98,11 @@ const copilotBodySchema = z.object({
     .array(
       z.object({
         role: z.enum(['user', 'assistant']),
-        content: z.string().min(1).max(2000),
+        content: z.string().trim().min(1).max(8000),
       })
     )
     .min(1)
-    .max(20),
+    .max(40),
   activeAssetId: z.string().optional(),
   pulseItemId: z.string().optional(),
   portfolio: z

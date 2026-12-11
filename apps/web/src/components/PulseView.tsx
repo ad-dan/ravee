@@ -274,12 +274,7 @@ export function PulseView() {
           </button>
           <button
             type="button"
-            onClick={() =>
-              openCopilot({
-                initialPrompt:
-                  "Give me a quick recap of today's biggest moves and news.",
-              })
-            }
+            onClick={() => openCopilot()}
             className="te-btn-orange h-9 px-3.5 text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Terminal className="w-3.5 h-3.5" />
@@ -387,7 +382,7 @@ export function PulseView() {
                     onClick={() =>
                       openCopilot({
                         pulseItemId: latestBrief.id,
-                        initialPrompt: 'Tell me more about this brief and what to watch next.',
+                        suggestedPrompts: ['Tell me more about this brief and what to watch next.'],
                       })
                     }
                     title="Ask about this brief"
@@ -634,7 +629,9 @@ export function PulseView() {
                                   openCopilot({
                                     pulseItemId: item.id,
                                     activeAssetId: primaryAsset?.coingecko_id,
-                                    initialPrompt: `Explain "${headline}" and which version has the best price and liquidity.`,
+                                    suggestedPrompts: [
+                                      `Explain "${headline}" in plain English.`,
+                                    ],
                                   })
                                 }
                                 className="te-btn-orange px-3 py-1.5 text-[12px] font-bold inline-flex items-center gap-1 cursor-pointer"
@@ -722,7 +719,7 @@ export function PulseView() {
                               openCopilot({
                                 pulseItemId: item.id,
                                 activeAssetId: primaryAsset?.coingecko_id,
-                                initialPrompt: `Explain "${headline}" in plain English.`,
+                                suggestedPrompts: [`Explain "${headline}" in plain English.`],
                               })
                             }
                             title="Ask Ravee"
@@ -927,7 +924,7 @@ export function PulseView() {
                 <button
                   key={prompt}
                   type="button"
-                  onClick={() => openCopilot({ initialPrompt: prompt })}
+                  onClick={() => openCopilot({ suggestedPrompts: [prompt] })}
                   className="w-full text-left px-3.5 py-2.5 bg-[#0B0C0E] border border-white/[0.12] hover:border-[#FF7A00] text-[12.5px] text-[#D4D8E0] hover:text-[#F5F5F7] flex items-center justify-between gap-2 transition-colors cursor-pointer"
                 >
                   <span>{prompt}</span>

@@ -30,7 +30,7 @@ import { CopilotSwapCard } from './CopilotSwapCard';
 export interface CopilotLaunchOptions {
   activeAssetId?: string;
   pulseItemId?: string;
-  initialPrompt?: string;
+  suggestedPrompts?: string[];
 }
 
 interface CopilotDrawerProps {
@@ -131,6 +131,7 @@ export function CopilotDrawer({
   const [isBusy, setIsBusy] = useState(false);
   const [contextAssetId, setContextAssetId] = useState<string | undefined>(undefined);
   const [contextPulseId, setContextPulseId] = useState<string | undefined>(undefined);
+  const [contextPrompts, setContextPrompts] = useState<string[]>([]);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -291,9 +292,17 @@ export function CopilotDrawer({
       const userTurnId = `u-${Date.now()}`;
       const assistantTurnId = `a-${Date.now() + 1}`;
 
+      const sanitizedHistory: CopilotMessage[] = turns
+        .filter((t) => !t.error && t.content.trim().length > 0)
+        .map((t) => ({
+          role: t.role,
+          content: t.content.trim().slice(0, 2000),
+        }))
+        .slice(-19);
+
       const historyMessages: CopilotMessage[] = [
-        ...turns.map((t) => ({ role: t.role, content: t.content })),
-        { role: 'user', content: text },
+        ...sanitizedHistory,
+        { role: 'user', content: text.slice(0, 2000) },
       ];
 
       setTurns((prev) => [
@@ -392,20 +401,11 @@ export function CopilotDrawer({
 
   useEffect(() => {
     if (!open || !launchOptions) return;
-    if (launchOptions.activeAssetId) setContextAssetId(launchOptions.activeAssetId);
-    if (launchOptions.pulseItemId) setContextPulseId(launchOptions.pulseItemId);
-
-    const promptToSend = launchOptions.initialPrompt;
-    const override = {
-      activeAssetId: launchOptions.activeAssetId,
-      pulseItemId: launchOptions.pulseItemId,
-    };
+    setContextAssetId(launchOptions.activeAssetId);
+    setContextPulseId(launchOptions.pulseItemId);
+    setContextPrompts(launchOptions.suggestedPrompts ?? []);
     onConsumeLaunchOptions();
-
-    if (promptToSend) {
-      void sendMessage(promptToSend, override);
-    }
-  }, [open, launchOptions, onConsumeLaunchOptions, sendMessage]);
+  }, [open, launchOptions, onConsumeLaunchOptions]);
 
   useEffect(() => {
     if (!open) return;
@@ -439,24 +439,36 @@ export function CopilotDrawer({
   );
 
   const starterPrompts = useMemo(() => {
+    let defaults: string[];
     if (activeAssetObj) {
       const sym = activeAssetObj.symbol.toUpperCase();
-      return [
+      defaults = [
         `Which version of ${activeAssetObj.underlying_ticker ?? sym} has the best price and liquidity?`,
         `How is ${sym} trading today?`,
         `Any news or price gaps on ${sym}?`,
       ];
+    } else {
+      defaults = [
+        'Where are the biggest price gaps right now?',
+        'Which gold token is easiest to trade?',
+        "Catch me up on today's market news",
+      ];
+      if (connected && portfolioHoldings.length > 0) {
+        defaults.unshift('Review my portfolio');
+      }
     }
-    const base = [
-      'Where are the biggest price gaps right now?',
-      'Which gold token is easiest to trade?',
-      "Catch me up on today's market news",
-    ];
-    if (connected && portfolioHoldings.length > 0) {
-      base.unshift('Review my portfolio');
+
+    if (contextPrompts.length === 0) return defaults;
+    const merged: string[] = [];
+    for (const p of [...contextPrompts, ...defaults]) {
+      const trimmed = p.trim();
+      if (trimmed && !merged.includes(trimmed)) {
+        merged.push(trimmed);
+      }
+      if (merged.length >= 4) break;
     }
-    return base;
-  }, [activeAssetObj, connected, portfolioHoldings.length]);
+    return merged;
+  }, [activeAssetObj, connected, portfolioHoldings.length, contextPrompts]);
 
   const [mounted, setMounted] = useState(open);
   const [visible, setVisible] = useState(false);
@@ -516,6 +528,7 @@ export function CopilotDrawer({
                   stopStreaming();
                   setTurns([]);
                   setContextPulseId(undefined);
+                  setContextPrompts([]);
                 }}
                 title="Clear conversation"
                 aria-label="Clear conversation"

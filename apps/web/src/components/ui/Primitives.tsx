@@ -282,8 +282,8 @@ export function ModalDialog({
 
   const containerCls =
     variant === 'sheet'
-      ? `w-full ${maxWidthClass} max-sm:fixed max-sm:bottom-0 max-sm:inset-x-0 max-sm:m-0 max-sm:max-w-full max-sm:max-h-[90dvh]`
-      : `w-full ${maxWidthClass}`;
+      ? `w-[calc(100%-1.5rem)] ${maxWidthClass} max-sm:fixed max-sm:bottom-0 max-sm:inset-x-0 max-sm:m-0 max-sm:w-full max-sm:max-w-full max-sm:max-h-[90dvh]`
+      : `w-[calc(100%-1.5rem)] ${maxWidthClass}`;
 
   return (
     <dialog

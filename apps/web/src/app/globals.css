@@ -88,19 +88,22 @@ video {
   outline: none;
 }
 
-/* Native <dialog> modal scroll containment, backdrop & top-layer entry/exit motion */
-:where(dialog:modal) {
-  max-width: calc(100vw - 1.5rem);
-  max-height: calc(100dvh - 1.5rem);
+@layer base {
+  /* Native <dialog> defaults inside @layer base so Tailwind utilities (max-w-*, max-sm:m-0, etc.) win */
+  dialog:modal {
+    max-width: calc(100vw - 1.5rem);
+    max-height: calc(100dvh - 1.5rem);
+    margin: auto;
+    background: transparent;
+    border: none;
+    padding: 0;
+    color: var(--text-primary);
+  }
 }
 
+/* Native <dialog> modal scroll containment, backdrop & top-layer entry/exit motion */
 dialog:modal {
   overscroll-behavior: contain;
-  margin: auto;
-  background: transparent;
-  border: none;
-  padding: 0;
-  color: var(--text-primary);
   opacity: 0;
   transition-property: opacity, transform, display, overlay;
   transition-duration: 160ms;

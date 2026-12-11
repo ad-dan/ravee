@@ -830,7 +830,7 @@ export function BasketDetailView({ id }: { id: string }) {
             onClick={() =>
               openCopilot({
                 activeAssetId: basket.legs[0]?.coingecko_id,
-                initialPrompt: basketSummaryPrompt,
+                suggestedPrompts: [basketSummaryPrompt],
               })
             }
             className="te-btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-[12.5px] font-semibold cursor-pointer"
