@@ -36,6 +36,26 @@ Connect Phantom or Solflare to see your Solana RWA balances, USD values, categor
 ### Copilot
 Press `⌘J` to open the Copilot drawer and ask about live prices, spreads, liquidity, or news. Answers pull from current market data and can include inline swap cards.
 
+## How the CoinGecko API is used
+
+All market data in Ravee comes from the CoinGecko Pro API. The agents server calls it on a schedule (every 5 minutes by default), stores the result in Supabase, and serves it to the web app.
+
+- `/coins/markets` pulls prices, market caps, volume, 7-day sparklines, and 1h/24h/7d changes for CoinGecko's RWA categories: tokenized stocks, xStocks, Ondo assets, ETFs, treasuries, commodities, and gold.
+- `/coins/list?include_platform=true` maps each coin to its Solana mint address. Ravee drops any asset without one, so every token in the app is one you can hold in a Solana wallet.
+- `/onchain/networks/solana/tokens/multi/{addresses}` (GeckoTerminal) adds DEX liquidity, 24h DEX volume, and the top pool for each mint. Ravee uses this to rank issuers and warn about thin pools.
+- `/coins/{id}/market_chart` powers the price charts and the technical indicators (RSI, moving averages, volatility) on each asset page.
+- `/news` feeds the News page, the Pulse agents, and the context Copilot uses to answer questions.
+
+## How Solana is used
+
+Every asset in Ravee is an SPL token on Solana mainnet, and Ravee never holds user funds. The server builds transactions, and the user signs them in their own wallet.
+
+- Wallets connect through Solana Wallet Adapter (Phantom, Solflare). Ravee reads balances with `getParsedTokenAccountsByOwner` across both the Token and Token-2022 programs, since many tokenized stocks use Token-2022.
+- Swaps go through the Jupiter Swap API. Jupiter returns a serialized `VersionedTransaction`, the wallet signs it, and Ravee submits it. Basket buys bundle one swap per asset and ask the wallet to sign them all at once.
+- Recurring buys use Jupiter's Recurring API, and prediction market orders use Jupiter's Prediction API. Both follow the same build, sign, and submit flow.
+- The Leverage page reads Kamino Finance lending markets and the user's positions for RWA collateral.
+- Assets and baskets can be shared as Solana Actions (Blinks), so someone can buy straight from a link on X or any Blink-aware wallet.
+
 ## Stack
 
 Ravee is a `pnpm` monorepo:
