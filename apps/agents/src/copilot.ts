@@ -488,8 +488,12 @@ function buildLlmMessages(ctx: PreparedCopilotContext) {
   return [{ role: 'system' as const, content: ctx.systemPrompt }, ...msgs];
 }
 
-function buildMuseParams(ctx: PreparedCopilotContext, stream: boolean) {
-  const model = ctx.model;
+function buildMuseParams(
+  ctx: PreparedCopilotContext,
+  stream: boolean,
+  modelOverride?: string
+) {
+  const model = modelOverride ?? ctx.model;
   return {
     model,
     temperature: 0.25,
@@ -497,16 +501,74 @@ function buildMuseParams(ctx: PreparedCopilotContext, stream: boolean) {
     // headroom so reasoning never starves the visible reply.
     max_tokens: 8192,
     stream,
-    // Keep reasoning concise on Muse Ember so content tokens stream quickly
-    ...(model.includes('muse-ember') ? { reasoning: { effort: 'low' } } : {}),
+    // Keep reasoning concise on reasoning models so content tokens stream quickly
+    ...(model.includes('muse-ember') || model.includes('lfm-3')
+      ? { reasoning: { effort: 'low' } }
+      : {}),
     messages: buildLlmMessages(ctx),
   };
+}
+
+function getCopilotFallbackModel(primaryModel: string): string | null {
+  const fallback = getLlmModel('copilot_fallback').trim();
+  if (!fallback || fallback === primaryModel) return null;
+  return fallback;
 }
 
 async function* streamCachedText(text: string): AsyncGenerator<CopilotStreamChunk> {
   const chunkSize = 48;
   for (let i = 0; i < text.length; i += chunkSize) {
     yield { choices: [{ delta: { content: text.slice(i, i + chunkSize) } }] };
+  }
+}
+
+async function* streamWithFallback(
+  ctx: PreparedCopilotContext
+): AsyncGenerator<CopilotStreamChunk> {
+  const openai = getLlmClient();
+  const fallbackModel = getCopilotFallbackModel(ctx.model);
+  let emittedChars = 0;
+  let primaryError: unknown = null;
+
+  try {
+    const primaryStream = (await openai.chat.completions.create(
+      buildMuseParams(ctx, true, ctx.model) as Parameters<
+        typeof openai.chat.completions.create
+      >[0] & { stream: true }
+    )) as AsyncIterable<CopilotStreamChunk>;
+
+    for await (const chunk of primaryStream) {
+      const delta = chunk.choices[0]?.delta?.content;
+      if (delta) emittedChars += delta.length;
+      yield chunk;
+    }
+  } catch (err) {
+    primaryError = err;
+  }
+
+  if (emittedChars > 0) {
+    if (primaryError) throw primaryError;
+    return;
+  }
+
+  if (!fallbackModel) {
+    if (primaryError) throw primaryError;
+    return;
+  }
+
+  console.warn(
+    `[copilot] Primary model ${ctx.model} ${primaryError ? 'failed' : 'returned empty output'}; falling back to ${fallbackModel}`,
+    primaryError instanceof Error ? primaryError.message : ''
+  );
+
+  const fallbackStream = (await openai.chat.completions.create(
+    buildMuseParams(ctx, true, fallbackModel) as Parameters<
+      typeof openai.chat.completions.create
+    >[0] & { stream: true }
+  )) as AsyncIterable<CopilotStreamChunk>;
+
+  for await (const chunk of fallbackStream) {
+    yield chunk;
   }
 }
 
@@ -553,28 +615,53 @@ export async function generateCopilotReply(
   }
 
   const openai = getLlmClient();
-  let reply = 'No response generated.';
+  const fallbackModel = getCopilotFallbackModel(ctx.model);
+  let reply = '';
+  let usedModel = ctx.model;
 
-  const completion = await openai.chat.completions.create(
-    buildMuseParams(ctx, false) as Parameters<typeof openai.chat.completions.create>[0]
-  );
-  if ('choices' in completion) {
-    reply = completion.choices[0]?.message?.content?.trim() ?? reply;
+  try {
+    const completion = await openai.chat.completions.create(
+      buildMuseParams(ctx, false, ctx.model) as Parameters<
+        typeof openai.chat.completions.create
+      >[0]
+    );
+    if ('choices' in completion) {
+      reply = completion.choices[0]?.message?.content?.trim() ?? '';
+    }
+  } catch (err) {
+    if (!fallbackModel) throw err;
+    console.warn(
+      `[copilot] Primary model ${ctx.model} failed; falling back to ${fallbackModel}:`,
+      err instanceof Error ? err.message : String(err)
+    );
   }
 
+  if (!reply && fallbackModel) {
+    usedModel = fallbackModel;
+    const fallbackCompletion = await openai.chat.completions.create(
+      buildMuseParams(ctx, false, fallbackModel) as Parameters<
+        typeof openai.chat.completions.create
+      >[0]
+    );
+    if ('choices' in fallbackCompletion) {
+      reply = fallbackCompletion.choices[0]?.message?.content?.trim() ?? '';
+    }
+  }
+
+  const finalReply = reply || 'No response generated.';
   const generatedAt = new Date().toISOString();
-  if (ctx.cacheKey && reply !== 'No response generated.') {
+  if (ctx.cacheKey && finalReply !== 'No response generated.') {
     copilotReplyCache.set(ctx.cacheKey, {
-      reply,
+      reply: finalReply,
       intent: ctx.intent,
-      model: ctx.model,
+      model: usedModel,
       citations: ctx.citations,
       generated_at: generatedAt,
     });
   }
 
   return {
-    reply,
+    reply: finalReply,
     citations: ctx.citations,
     intent: ctx.intent,
     generated_at: generatedAt,
@@ -603,12 +690,7 @@ export async function createCopilotStream(req: CopilotRequest) {
     }
   }
 
-  const openai = getLlmClient();
-  const rawStream = (await openai.chat.completions.create(
-    buildMuseParams(ctx, true) as Parameters<typeof openai.chat.completions.create>[0] & {
-      stream: true;
-    }
-  )) as AsyncIterable<CopilotStreamChunk>;
+  const rawStream = streamWithFallback(ctx);
 
   const stream = ctx.cacheKey
     ? tapAndCacheStream(rawStream, ctx.cacheKey, {

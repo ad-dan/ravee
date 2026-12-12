@@ -22,7 +22,7 @@ const envSchema = z.object({
   LLM_BASE_URL: z.string().url().default('https://openrouter.ai/api/v1'),
   LLM_MODEL: z.string().default('deepseek/deepseek-v4.1-flash-1017'),
   LLM_COPILOT_MODEL: z.string().default('meta/muse-ember-1.1:free'),
-  LLM_COPILOT_FALLBACK_MODEL: z.string().optional(),
+  LLM_COPILOT_FALLBACK_MODEL: z.string().default('liquid/lfm-3-1.7b:free'),
   LLM_BRIEF_MODEL: z.string().optional(),
   SYNC_INTERVAL_MS: z.coerce.number().int().min(30_000).default(300_000),
   BRIEF_INTERVAL_MS: z.coerce.number().int().min(300_000).default(43_200_000), // 12 hours
