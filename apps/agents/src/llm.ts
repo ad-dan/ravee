@@ -77,18 +77,44 @@ export async function completeJson<T>(options: {
   maxTokens?: number;
 }): Promise<T | null> {
   const openai = getLlmClient();
-  const model = getLlmModel(options.role);
+  const primaryModel = getLlmModel(options.role);
+  const fallbackModel = getLlmModel('copilot_fallback').trim();
+  const modelsToTry =
+    fallbackModel && fallbackModel !== primaryModel
+      ? [primaryModel, fallbackModel]
+      : [primaryModel];
 
-  const response = await openai.chat.completions.create({
-    model,
-    temperature: options.temperature ?? 0.2,
-    max_tokens: options.maxTokens ?? 1200,
-    messages: [
-      { role: 'system', content: options.system },
-      { role: 'user', content: options.user },
-    ],
-  });
+  for (const model of modelsToTry) {
+    const isReasoningModel = model.includes('muse-ember') || model.includes('lfm-3');
+    const maxTokens = isReasoningModel
+      ? Math.max(options.maxTokens ?? 1200, 4096)
+      : (options.maxTokens ?? 1200);
 
-  const content = response.choices[0]?.message?.content ?? '';
-  return extractJsonPayload<T>(content);
+    try {
+      const response = await openai.chat.completions.create({
+        model,
+        temperature: options.temperature ?? 0.2,
+        max_tokens: maxTokens,
+        ...(isReasoningModel ? { reasoning: { effort: 'low' } } : {}),
+        messages: [
+          { role: 'system', content: options.system },
+          { role: 'user', content: options.user },
+        ],
+      } as Parameters<typeof openai.chat.completions.create>[0]);
+
+      if ('choices' in response) {
+        const content = response.choices[0]?.message?.content ?? '';
+        const parsed = extractJsonPayload<T>(content);
+        if (parsed !== null) return parsed;
+      }
+      console.warn(`[llm] ${model} returned empty or invalid JSON for role=${options.role}`);
+    } catch (err) {
+      console.warn(
+        `[llm] ${model} failed for role=${options.role}:`,
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+  }
+
+  return null;
 }
