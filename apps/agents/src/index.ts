@@ -935,14 +935,25 @@ app.post('/api/copilot/stream', async (c) => {
       });
 
       try {
+        let emittedChars = 0;
         for await (const chunk of stream) {
           const delta = chunk.choices[0]?.delta?.content;
           if (delta) {
+            emittedChars += delta.length;
             await sse.writeSSE({
               event: 'delta',
               data: JSON.stringify({ text: delta }),
             });
           }
+        }
+        if (emittedChars === 0) {
+          await sse.writeSSE({
+            event: 'error',
+            data: JSON.stringify({
+              error: 'No response generated. Please try again.',
+            }),
+          });
+          return;
         }
         await sse.writeSSE({
           event: 'done',

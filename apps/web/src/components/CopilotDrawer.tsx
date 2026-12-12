@@ -602,10 +602,14 @@ export function CopilotDrawer({
                         text={turn.content}
                         streaming={turn.streaming}
                       />
-                    ) : (
+                    ) : turn.streaming ? (
                       <div className="flex items-center">
                         <span className="inline-block w-[7px] h-[14px] bg-[#FF7A00] animate-pulse" />
                       </div>
+                    ) : (
+                      <p className="text-[13.5px] text-[#A1A7B3]">
+                        No response received. Try asking again.
+                      </p>
                     )}
 
                     {/* Citations & Quick Swap */}

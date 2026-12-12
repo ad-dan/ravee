@@ -57,25 +57,35 @@ export function getCopilotCacheStats() {
  */
 const STATIC_SYSTEM_PROMPT = [
   'You are Ravee, a helpful market assistant for people tracking and trading stocks, ETFs, bonds, and gold on Solana.',
-  'Write in plain, simple English from the user’s point of view. Use short bullets and exact numbers from the LIVE DATA block.',
+  'Users can chat with you generally or ask about specific companies, assets, investing concepts, or live Solana markets. Use your own judgment on whether LIVE DATA is relevant to their question.',
+  'Write in plain, simple English from the user’s point of view. Use short bullets when helpful.',
   'Rules:',
-  '- NEVER invent prices, yields, liquidity, or token symbols not in LIVE DATA.',
+  '- When citing live prices, 24h changes, yields, liquidity, or token symbols, ONLY use exact numbers from the LIVE DATA block. Never invent market numbers.',
+  '- When asked about a company, ETF, or general topic (e.g. "What is this company?"), explain what it is clearly using your general knowledge, and include its live price/liquidity from LIVE DATA if available.',
+  '- If ACTIVE_ASSET is listed in LIVE DATA, assume pronouns like "this company", "this stock", or "it" refer to ACTIVE_ASSET.',
   '- When comparing versions of the same asset (like NVDAX vs NVDAON or PAXG vs XAUT0), clearly explain which has the better price and liquidity in plain words. Never print raw internal field names like ISSUER_SCORES, preferred, or thin_liquidity.',
-  '- Keep replies short (80-150 words unless asked for more detail). No hype, no em dashes, no emojis, no "As an AI..." disclaimers.',
-  '- If a number is missing from LIVE DATA, say so directly.',
+  '- Keep replies concise (80-180 words unless asked for more detail). No hype, no em dashes, no emojis, no "As an AI..." disclaimers.',
+  '- If a requested market number is missing from LIVE DATA, say so directly.',
 ].join('\n');
 
 const STOPWORDS = new Set([
   'on', 'in', 'at', 'to', 'of', 'is', 'it', 'by', 'or', 'as', 'be', 'do', 'my',
   'we', 'us', 'me', 'so', 'up', 'if', 'no', 'an', 'the', 'and', 'for', 'with',
-  'what', 'which', 'how', 'best', 'compare', 'about', 'solana', 'rwa', 'rwas',
-  'token', 'tokens', 'tokenized', 'asset', 'assets', 'stock', 'stocks', 'etf',
-  'etfs', 'price', 'prices', 'liquidity', 'market', 'markets', 'today', 'now',
-  'right', 'should', 'buy', 'sell', 'trade', 'this', 'that', 'are', 'from',
-  'into', 'your', 'their', 'has', 'have', 'does', 'can', 'keep', 'bullets',
-  'bullet', 'give', 'show', 'tell', 'check', 'please', 'issuer', 'issuers',
-  'provider', 'providers', 'spread', 'spreads', 'versus', 'vs', 'good', 'top',
-  'most', 'more', 'than', 'any', 'all',
+  'what', 'which', 'how', 'who', 'why', 'where', 'when', 'best', 'compare',
+  'about', 'solana', 'rwa', 'rwas', 'token', 'tokens', 'tokenized', 'asset',
+  'assets', 'stock', 'stocks', 'etf', 'etfs', 'price', 'prices', 'liquidity',
+  'market', 'markets', 'today', 'now', 'right', 'should', 'buy', 'sell', 'trade',
+  'this', 'that', 'these', 'those', 'are', 'was', 'were', 'been', 'from', 'into',
+  'your', 'their', 'has', 'have', 'had', 'does', 'did', 'can', 'could', 'would',
+  'will', 'keep', 'bullets', 'bullet', 'give', 'show', 'tell', 'check', 'please',
+  'issuer', 'issuers', 'provider', 'providers', 'spread', 'spreads', 'versus',
+  'vs', 'good', 'bad', 'top', 'most', 'more', 'than', 'any', 'all', 'some',
+  'company', 'companies', 'corp', 'corporation', 'inc', 'incorporated', 'ltd',
+  'limited', 'plc', 'llc', 'group', 'holdings', 'holding', 'trust', 'fund',
+  'funds', 'capital', 'partners', 'global', 'international', 'american', 'shares',
+  'share', 'equity', 'equities', 'business', 'explain', 'describe', 'mean',
+  'meaning', 'work', 'works', 'make', 'makes', 'doing', 'own', 'owns', 'info',
+  'information', 'details', 'overview', 'summary', 'hello', 'hey', 'thanks',
 ]);
 
 export function classifyCopilotIntent(
@@ -233,8 +243,11 @@ export async function prepareCopilotContext(
   };
 
   // 1. Active asset on screen + its Solana peers (supports coingecko_id, mint, ticker, or symbol)
-  if (req.activeAssetId) {
-    addAssetAndPeers(resolveAssetFromSnapshot(snap, req.activeAssetId));
+  const activeAsset = req.activeAssetId
+    ? resolveAssetFromSnapshot(snap, req.activeAssetId)
+    : null;
+  if (activeAsset) {
+    addAssetAndPeers(activeAsset);
   }
 
   // 2. Assets referenced by focused pulse item
@@ -321,7 +334,9 @@ export async function prepareCopilotContext(
     }
   }
 
-  // Only pad with top-liquid assets if nothing matched or user asked for a market recap
+  const explicitMatchCount = selected.size;
+
+  // Only pad LIVE DATA with top-liquid assets if nothing matched or user asked for a market recap
   if (selected.size === 0 || (intent === 'market_recap' && selected.size < 6)) {
     const topLiquid = [...assets]
       .sort((a, b) => (b.dex_liquidity_usd ?? 0) - (a.dex_liquidity_usd ?? 0))
@@ -337,6 +352,11 @@ export async function prepareCopilotContext(
   // Build compact pipe-delimited live data block (~55-70% fewer tokens than JSON)
   const lines: string[] = [
     `INTENT: ${intent}`,
+    ...(activeAsset
+      ? [
+          `ACTIVE_ASSET: ${activeAsset.symbol.toUpperCase()} (${getCleanAssetDisplay(activeAsset).displayName}, issuer: ${activeAsset.issuer})`,
+        ]
+      : []),
     `OVERVIEW: ${snap.overview.total_assets} Solana RWAs | MCap ${fmtUsd(snap.overview.total_market_cap)} | 24h Vol ${fmtUsd(snap.overview.total_volume_24h)} | DEX Liq ${fmtUsd(snap.overview.total_dex_liquidity)}`,
     'ASSETS (SYM|NAME|CAT|ISSUER|PRICE|24H|7D|DEX_LIQ|VOL24H|DEX):',
     ...matchedAssets.map(fmtAssetRow),
@@ -429,7 +449,11 @@ export async function prepareCopilotContext(
   }
 
   const liveDataBlock = `LIVE DATA:\n${lines.join('\n')}`;
-  const citations = matchedAssets.slice(0, 6).map(toCitation);
+  // Only attach citation/swap cards when specific assets were matched or for market recaps
+  const citations =
+    explicitMatchCount > 0 || intent === 'market_recap' || intent === 'spread_scan'
+      ? matchedAssets.slice(0, 6).map(toCitation)
+      : [];
   const cacheKey = buildSingleTurnCacheKey(
     trimmedMessages,
     hasPortfolio,
@@ -469,7 +493,9 @@ function buildMuseParams(ctx: PreparedCopilotContext, stream: boolean) {
   return {
     model,
     temperature: 0.25,
-    max_tokens: 1024,
+    // Reasoning models count reasoning_tokens against max_tokens; give ample
+    // headroom so reasoning never starves the visible reply.
+    max_tokens: 4096,
     stream,
     // Keep reasoning concise on Muse Ember so content tokens stream quickly
     ...(model.includes('muse-ember') ? { reasoning: { effort: 'low' } } : {}),
