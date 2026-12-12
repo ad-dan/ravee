@@ -525,7 +525,7 @@ async function* streamCachedText(text: string): AsyncGenerator<CopilotStreamChun
 async function* streamWithFallback(
   ctx: PreparedCopilotContext
 ): AsyncGenerator<CopilotStreamChunk> {
-  const openai = getLlmClient();
+  const openai = getLlmClient('copilot');
   const fallbackModel = getCopilotFallbackModel(ctx.model);
   let emittedChars = 0;
   let primaryError: unknown = null;
@@ -596,8 +596,8 @@ async function* tapAndCacheStream(
 export async function generateCopilotReply(
   req: CopilotRequest
 ): Promise<CopilotResponse> {
-  if (!isLlmConfigured()) {
-    throw new Error('LLM_API_KEY is not configured');
+  if (!isLlmConfigured('copilot')) {
+    throw new Error('LLM_COPILOT_API_KEY is not configured');
   }
 
   const ctx = await prepareCopilotContext(req);
@@ -614,7 +614,7 @@ export async function generateCopilotReply(
     }
   }
 
-  const openai = getLlmClient();
+  const openai = getLlmClient('copilot');
   const fallbackModel = getCopilotFallbackModel(ctx.model);
   let reply = '';
   let usedModel = ctx.model;
@@ -669,8 +669,8 @@ export async function generateCopilotReply(
 }
 
 export async function createCopilotStream(req: CopilotRequest) {
-  if (!isLlmConfigured()) {
-    throw new Error('LLM_API_KEY is not configured');
+  if (!isLlmConfigured('copilot')) {
+    throw new Error('LLM_COPILOT_API_KEY is not configured');
   }
 
   const ctx = await prepareCopilotContext(req);

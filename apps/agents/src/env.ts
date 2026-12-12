@@ -19,8 +19,9 @@ const envSchema = z.object({
     .string()
     .min(1, 'SUPABASE_SERVICE_ROLE_KEY is required'),
   LLM_API_KEY: z.string().optional().default(''),
+  LLM_COPILOT_API_KEY: z.string().optional().default(''),
   LLM_BASE_URL: z.string().url().default('https://openrouter.ai/api/v1'),
-  LLM_MODEL: z.string().default('meta/muse-ember-1.1:free'),
+  LLM_MODEL: z.string().default('deepseek/deepseek-v4.1-flash-1017'),
   LLM_COPILOT_MODEL: z.string().default('meta/muse-ember-1.1:free'),
   LLM_COPILOT_FALLBACK_MODEL: z.string().default('liquid/lfm-3-1.7b:free'),
   LLM_BRIEF_MODEL: z.string().optional(),

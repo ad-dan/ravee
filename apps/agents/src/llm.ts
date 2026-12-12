@@ -3,10 +3,22 @@ import { env } from './env.js';
 
 export type LlmRole = 'copilot' | 'copilot_fallback' | 'brief';
 
-let client: OpenAI | null = null;
+let defaultClient: OpenAI | null = null;
+let copilotClient: OpenAI | null = null;
 
-export function isLlmConfigured(): boolean {
-  return env.LLM_API_KEY.trim().length > 0;
+function isCopilotRole(role?: LlmRole): boolean {
+  return role === 'copilot' || role === 'copilot_fallback';
+}
+
+function getApiKeyForRole(role?: LlmRole): string {
+  if (isCopilotRole(role) && env.LLM_COPILOT_API_KEY.trim().length > 0) {
+    return env.LLM_COPILOT_API_KEY.trim();
+  }
+  return env.LLM_API_KEY.trim();
+}
+
+export function isLlmConfigured(role?: LlmRole): boolean {
+  return getApiKeyForRole(role).length > 0;
 }
 
 export function getLlmModel(role: LlmRole): string {
@@ -16,13 +28,33 @@ export function getLlmModel(role: LlmRole): string {
   return env.LLM_MODEL;
 }
 
-export function getLlmClient(): OpenAI {
-  if (!isLlmConfigured()) {
-    throw new Error('LLM_API_KEY is not configured');
+export function getLlmClient(role?: LlmRole): OpenAI {
+  const apiKey = getApiKeyForRole(role);
+  if (!apiKey) {
+    throw new Error(
+      isCopilotRole(role)
+        ? 'LLM_COPILOT_API_KEY (or LLM_API_KEY) is not configured'
+        : 'LLM_API_KEY is not configured'
+    );
   }
-  if (!client) {
-    client = new OpenAI({
-      apiKey: env.LLM_API_KEY,
+
+  if (isCopilotRole(role) && env.LLM_COPILOT_API_KEY.trim().length > 0) {
+    if (!copilotClient) {
+      copilotClient = new OpenAI({
+        apiKey,
+        baseURL: env.LLM_BASE_URL,
+        defaultHeaders: {
+          'HTTP-Referer': 'https://ravee.app',
+          'X-Title': 'Ravee Solana RWA',
+        },
+      });
+    }
+    return copilotClient;
+  }
+
+  if (!defaultClient) {
+    defaultClient = new OpenAI({
+      apiKey,
       baseURL: env.LLM_BASE_URL,
       defaultHeaders: {
         'HTTP-Referer': 'https://ravee.app',
@@ -30,7 +62,7 @@ export function getLlmClient(): OpenAI {
       },
     });
   }
-  return client;
+  return defaultClient;
 }
 
 /**
@@ -76,45 +108,19 @@ export async function completeJson<T>(options: {
   temperature?: number;
   maxTokens?: number;
 }): Promise<T | null> {
-  const openai = getLlmClient();
-  const primaryModel = getLlmModel(options.role);
-  const fallbackModel = getLlmModel('copilot_fallback').trim();
-  const modelsToTry =
-    fallbackModel && fallbackModel !== primaryModel
-      ? [primaryModel, fallbackModel]
-      : [primaryModel];
+  const openai = getLlmClient(options.role);
+  const model = getLlmModel(options.role);
 
-  for (const model of modelsToTry) {
-    const isReasoningModel = model.includes('muse-ember') || model.includes('lfm-3');
-    const maxTokens = isReasoningModel
-      ? Math.max(options.maxTokens ?? 1200, 4096)
-      : (options.maxTokens ?? 1200);
+  const response = await openai.chat.completions.create({
+    model,
+    temperature: options.temperature ?? 0.2,
+    max_tokens: options.maxTokens ?? 1200,
+    messages: [
+      { role: 'system', content: options.system },
+      { role: 'user', content: options.user },
+    ],
+  });
 
-    try {
-      const response = await openai.chat.completions.create({
-        model,
-        temperature: options.temperature ?? 0.2,
-        max_tokens: maxTokens,
-        ...(isReasoningModel ? { reasoning: { effort: 'low' } } : {}),
-        messages: [
-          { role: 'system', content: options.system },
-          { role: 'user', content: options.user },
-        ],
-      } as Parameters<typeof openai.chat.completions.create>[0]);
-
-      if ('choices' in response) {
-        const content = response.choices[0]?.message?.content ?? '';
-        const parsed = extractJsonPayload<T>(content);
-        if (parsed !== null) return parsed;
-      }
-      console.warn(`[llm] ${model} returned empty or invalid JSON for role=${options.role}`);
-    } catch (err) {
-      console.warn(
-        `[llm] ${model} failed for role=${options.role}:`,
-        err instanceof Error ? err.message : String(err)
-      );
-    }
-  }
-
-  return null;
+  const content = response.choices[0]?.message?.content ?? '';
+  return extractJsonPayload<T>(content);
 }
