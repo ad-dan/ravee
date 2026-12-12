@@ -495,7 +495,7 @@ function buildMuseParams(ctx: PreparedCopilotContext, stream: boolean) {
     temperature: 0.25,
     // Reasoning models count reasoning_tokens against max_tokens; give ample
     // headroom so reasoning never starves the visible reply.
-    max_tokens: 4096,
+    max_tokens: 8192,
     stream,
     // Keep reasoning concise on Muse Ember so content tokens stream quickly
     ...(model.includes('muse-ember') ? { reasoning: { effort: 'low' } } : {}),

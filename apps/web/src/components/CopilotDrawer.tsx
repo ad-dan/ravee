@@ -400,6 +400,10 @@ export function CopilotDrawer({
   );
 
   useEffect(() => {
+    setContextAssetId(undefined);
+  }, [pathname]);
+
+  useEffect(() => {
     if (!open || !launchOptions) return;
     setContextAssetId(launchOptions.activeAssetId);
     setContextPulseId(launchOptions.pulseItemId);
